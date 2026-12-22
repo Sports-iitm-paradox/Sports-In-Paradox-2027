@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -11,7 +12,7 @@ from sqlalchemy import select, desc, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
-from .config import settings
+from .config import settings, validate_runtime_settings
 from .database import get_db
 from . import models
 from .security import hash_password, verify_password, create_access_token, decode_access_token
@@ -30,6 +31,18 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_cr
 
 @app.middleware("http")
 async def add_security_headers(request, call_next):
+    # Vercel imports this module during build-time entrypoint discovery. Keep
+    # the FastAPI instance importable without production environment variables,
+    # then fail closed at request time if production configuration is unsafe.
+    if settings.app_env == "production":
+        try:
+            validate_runtime_settings()
+        except RuntimeError:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Production API configuration is incomplete or invalid. Check Vercel environment variables."},
+                headers={"Cache-Control": "no-store, max-age=0"},
+            )
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")

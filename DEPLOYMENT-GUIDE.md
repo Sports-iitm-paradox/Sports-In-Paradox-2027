@@ -124,6 +124,21 @@ Type the exact confirmation `CLEAR ALL SPORTS DATA` when prompted. This irrevers
 
 ## 4. Deploy the FastAPI backend to Vercel
 
+The backend includes `pyproject.toml` with `tool.vercel.entrypoint = "app.main:app"`. Runtime secret/database/CORS validation is performed by request middleware, not during module import. This is intentional: Vercel imports the FastAPI object during build-time discovery, when deployment environment variables may not yet be available. The API fails closed with HTTP 503 if production configuration is missing at request time.
+
+### Troubleshooting `FASTAPI_ENTRYPOINT_NOT_FOUND`
+
+If Vercel reports `Found app/main.py but it does not define a top-level "app" FastAPI instance`, check the Function logs and the source version being deployed. In this repository, `app/main.py` already exports `app = FastAPI(...)`. The earlier failure was caused by production environment validation running during module import: Vercel imports the module while discovering/building the function, before some environment variables may be injected. That raised a `RuntimeError` before Python reached the `app = FastAPI(...)` assignment, and Vercel surfaced it as an entrypoint-not-found error.
+
+This release fixes that sequence. Production settings are now checked by middleware before an API request is handled, and the check returns HTTP 503 when configuration is missing or unsafe. `pyproject.toml` also explicitly declares `app.main:app` as Vercel's entrypoint. After pulling this fix:
+
+1. Confirm the backend Vercel project's Root Directory is `backend`.
+2. Confirm `backend/pyproject.toml` contains `[tool.vercel]` and `entrypoint = "app.main:app"`.
+3. Configure `APP_ENV`, `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS`, and `SEED_DEMO=false` in the backend project's **Production** Environment Variables.
+4. Commit and push the fix to the connected GitHub branch, or trigger a fresh deployment after the commit is available. Do not promote the failed build.
+5. Test `/api/health`. If it returns HTTP 503, inspect the Function logs and correct the missing/invalid production environment variable; the entrypoint has loaded, but runtime configuration is not yet valid.
+
+
 1. Sign in at [Vercel](https://vercel.com/).
 2. Select **Add New → Project** and import the GitHub repository.
 3. Name the project `sports-at-paradox-api`.

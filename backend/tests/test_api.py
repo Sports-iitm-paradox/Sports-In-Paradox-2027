@@ -504,6 +504,60 @@ def test_production_settings_require_postgres_and_disable_demo_seed():
     validate_runtime_settings(Settings(**safe, database_url='postgresql://user:pass@db/sports'))
 
 
+def test_vercel_can_import_fastapi_entrypoint_before_runtime_env_is_injected():
+    """Vercel build discovery must import app.main even before secrets are set."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    environment = dict(os.environ)
+    environment["VERCEL"] = "1"
+    environment.pop("APP_ENV", None)
+    environment.pop("DATABASE_URL", None)
+    environment.pop("JWT_SECRET", None)
+    environment.pop("CORS_ORIGINS", None)
+    backend_dir = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", "from fastapi import FastAPI; from app.main import app; assert isinstance(app, FastAPI); print('entrypoint-ok')"],
+        cwd=backend_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "entrypoint-ok"
+
+
+def test_vercel_imports_without_build_secrets_but_rejects_requests_until_configured():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    environment = dict(os.environ)
+    environment["VERCEL"] = "1"
+    environment.pop("APP_ENV", None)
+    environment.pop("DATABASE_URL", None)
+    environment.pop("JWT_SECRET", None)
+    environment.pop("CORS_ORIGINS", None)
+    backend_dir = Path(__file__).resolve().parents[1]
+    script = (
+        "from fastapi.testclient import TestClient; from app.main import app; "
+        "response = TestClient(app).get('/api/health'); "
+        "assert response.status_code == 503, response.text; print('fails-closed-ok')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=backend_dir,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "fails-closed-ok"
+
+
 def test_vercel_environment_defaults_to_production_and_fails_closed():
     import os
     import subprocess

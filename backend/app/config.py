@@ -59,4 +59,7 @@ def validate_runtime_settings(config: Settings = settings) -> None:
         raise RuntimeError("SEED_DEMO must be false in production")
 
 
-validate_runtime_settings()
+# Do not validate runtime-only secrets while this module is imported.
+# Vercel imports the FastAPI entrypoint during build discovery, before
+# deployment environment variables are necessarily injected. Validation is
+# performed by the FastAPI application middleware before serving requests.
