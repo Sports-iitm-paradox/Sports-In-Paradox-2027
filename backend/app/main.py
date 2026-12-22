@@ -216,6 +216,10 @@ def serialize_event(event: models.Event, include_private: bool = False):
 def serialize_match(m: models.Match, public: bool = False):
     result_visible = not public or m.result_state == "PUBLISHED"
     public_status = m.status if result_visible or m.status not in {"RESULT_SUBMITTED"} else "UPCOMING"
+    # LIVE is the single canonical active-match state. IN_PROGRESS remains
+    # accepted at the API boundary for older clients, but is never displayed.
+    if public_status == "IN_PROGRESS":
+        public_status = "LIVE"
     inter_house = bool(m.event and (m.event.competition_mode or "OPEN") == "INTER_HOUSE")
     side_a_house = m.participant_a_house or (canonical_house_name(m.participant_a) if inter_house else "") or ""
     side_b_house = m.participant_b_house or (canonical_house_name(m.participant_b) if inter_house else "") or ""
@@ -549,6 +553,8 @@ def create_match(event_id: int, payload: MatchIn, user: models.User = Depends(cu
     if not event:
         raise HTTPException(404, "Event not found")
     data = payload.model_dump()
+    if data.get("status") == "IN_PROGRESS":
+        data["status"] = "LIVE"
     data["group_name"] = (data.get("group_name") or "").strip()[:80]
     if (event.competition_mode or "OPEN") == "INTER_HOUSE":
         house_a = canonical_house_name(data.get("participant_a_house")) or canonical_house_name(data["participant_a"])
@@ -576,6 +582,8 @@ def patch_match(match_id: int, payload: MatchPatch, user: models.User = Depends(
     if not match: raise HTTPException(404, "Match not found")
     require_event_permission(user, match.event_id, "manage_fixtures", db)
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("status") == "IN_PROGRESS":
+        changes["status"] = "LIVE"
     if "group_name" in changes: changes["group_name"] = (changes["group_name"] or "").strip()[:80]
     event = db.get(models.Event, match.event_id)
     if event:

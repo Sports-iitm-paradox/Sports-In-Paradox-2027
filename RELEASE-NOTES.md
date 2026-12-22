@@ -28,3 +28,14 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Added an event poster preview to the admin event settings page so teams can verify the image before saving.
 - Improved event information readability and empty-state contrast.
 - No database schema changes are required.
+
+
+## Fixture and results workflow refinement
+
+- Redesigned fixture cards into a balanced information-and-actions layout. Fixture details now remain readable, while status and management controls wrap cleanly on mobile.
+- Removed the redundant `NONE` result-state badge from fixtures that do not yet have a result.
+- Consolidated the active match state to **Live**. Legacy `IN_PROGRESS` values are accepted for compatibility but normalised to `LIVE` in API responses and when saved.
+- Removed the duplicate In progress option from fixture status controls.
+- Replaced raw `side_a` and `side_b` labels in public results with a clean scoreline. The score is shown as two values separated by a colon, alongside the actual participant names.
+- Improved result and fixture typography, spacing, contrast, and responsive behaviour.
+- No database migration is required.
