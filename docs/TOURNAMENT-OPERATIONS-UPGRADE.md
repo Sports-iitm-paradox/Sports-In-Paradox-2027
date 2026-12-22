@@ -40,3 +40,11 @@ python -m app.cli init-db
 ```
 
 Do not run `clear-data`. This update preserves all existing users, events, fixtures and results.
+
+## Event group assignment and poster layout
+
+The management sidebar includes a dedicated **House groups** workspace for Inter-house events. Create pool names (for example Group A, Group B), then assign each official house to one group. A house can only be assigned once within an event. The assignments are stored in the event's existing `page_config.house_groups` JSON field, so no database migration is required.
+
+Fixture entry offers the saved group names. If a fixture's two houses belong to the same configured pool and no explicit group is selected, its group is inferred from the assignment. Published standings show all assigned houses, including houses with zero played matches. Fixtures between houses assigned to different pools remain in Overall unless an explicit group is selected.
+
+Event artwork is presented as a compact poster card at the top-right of the event heading instead of a full-width banner. Existing image URLs and supported Google Drive links continue to use the existing image URL conversion.
