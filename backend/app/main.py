@@ -50,8 +50,8 @@ async def add_security_headers(request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if settings.app_env == "production":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
-    if request.url.path.startswith("/api/admin") or request.url.path.startswith("/api/auth"):
-        response.headers["Cache-Control"] = "no-store, max-age=0"
+    if request.url.path.startswith(("/api/admin", "/api/auth", "/api/public")):
+        response.headers["Cache-Control"] = "no-store, max-age=0, must-revalidate"
         response.headers["Pragma"] = "no-cache"
     return response
 
@@ -134,6 +134,7 @@ class AssignmentPatch(BaseModel):
 class MatchIn(BaseModel):
     title: str
     round_name: str = ""
+    group_name: str = ""
     category_name: str = ""
     participant_a: str = Field(min_length=1, max_length=150)
     participant_b: str = Field(default="", max_length=150)
@@ -146,6 +147,7 @@ class MatchIn(BaseModel):
 class MatchPatch(BaseModel):
     title: str | None = None
     round_name: str | None = None
+    group_name: str | None = None
     category_name: str | None = None
     participant_a: str | None = Field(default=None, min_length=1, max_length=150)
     participant_b: str | None = Field(default=None, min_length=1, max_length=150)
@@ -214,8 +216,11 @@ def serialize_event(event: models.Event, include_private: bool = False):
 def serialize_match(m: models.Match, public: bool = False):
     result_visible = not public or m.result_state == "PUBLISHED"
     public_status = m.status if result_visible or m.status not in {"RESULT_SUBMITTED"} else "UPCOMING"
-    return {"id": m.id, "event_id": m.event_id, "title": m.title, "round_name": m.round_name, "category_name": m.category_name,
-            "participant_a": m.participant_a, "participant_b": m.participant_b, "participant_a_house": m.participant_a_house or (canonical_house_name(m.participant_a) if m.event and (m.event.competition_mode or "OPEN") == "INTER_HOUSE" else "") or "", "participant_b_house": m.participant_b_house or (canonical_house_name(m.participant_b) if m.event and (m.event.competition_mode or "OPEN") == "INTER_HOUSE" else "") or "", "venue": m.venue,
+    inter_house = bool(m.event and (m.event.competition_mode or "OPEN") == "INTER_HOUSE")
+    side_a_house = m.participant_a_house or (canonical_house_name(m.participant_a) if inter_house else "") or ""
+    side_b_house = m.participant_b_house or (canonical_house_name(m.participant_b) if inter_house else "") or ""
+    return {"id": m.id, "event_id": m.event_id, "title": m.title, "round_name": m.round_name, "group_name": m.group_name or "", "category_name": m.category_name,
+            "participant_a": side_a_house if inter_house else m.participant_a, "participant_b": side_b_house if inter_house else m.participant_b, "participant_a_house": side_a_house, "participant_b_house": side_b_house, "venue": m.venue,
             "scheduled_at": m.scheduled_at.isoformat() if m.scheduled_at else None, "status": public_status,
             "score": _json(m.score, {}) if result_visible else {}, "result_summary": m.result_summary if result_visible else "",
             "winner": m.winner if result_visible else "", "result_state": m.result_state if result_visible else "NONE",
@@ -477,7 +482,7 @@ def create_event(payload: EventIn, user: models.User = Depends(current_user), db
     if db.scalar(select(models.Event).where(models.Event.slug == slug)): raise HTTPException(409, "This event URL already exists")
     event = models.Event(slug=slug, name=payload.name, category=category, sport_type=payload.sport_type, tagline=payload.tagline,
                          description=payload.description, banner_url=payload.banner_url, accent=payload.accent, competition_mode=payload.competition_mode, published=payload.published,
-                         status=payload.status, page_config=json.dumps(payload.page_config), scoring_config=json.dumps(payload.scoring_config))
+                         status="PUBLISHED" if payload.published else "DRAFT", page_config=json.dumps(payload.page_config), scoring_config=json.dumps(payload.scoring_config))
     db.add(event); db.flush(); log_action(db, user, "EVENT_CREATED", "EVENT", event.id, event.id); db.commit(); db.refresh(event)
     return serialize_event(event, include_private=True)
 
@@ -498,7 +503,11 @@ def patch_event(event_id: int, payload: EventPatch, user: models.User = Depends(
     for key, value in changes.items():
         if key == "competition_mode" and value not in COMPETITION_MODES:
             raise HTTPException(422, "Invalid competition format")
-        setattr(event, key, json.dumps(value) if key in {"page_config", "scoring_config"} else value)
+        if key == "published":
+            event.published = bool(value)
+            event.status = "PUBLISHED" if value else "DRAFT"
+        else:
+            setattr(event, key, json.dumps(value) if key in {"page_config", "scoring_config"} else value)
     log_action(db, user, "EVENT_UPDATED", "EVENT", event.id, event.id, {"fields": list(changes.keys())}); db.commit(); db.refresh(event)
     return serialize_event(event, include_private=True)
 
@@ -540,6 +549,7 @@ def create_match(event_id: int, payload: MatchIn, user: models.User = Depends(cu
     if not event:
         raise HTTPException(404, "Event not found")
     data = payload.model_dump()
+    data["group_name"] = (data.get("group_name") or "").strip()[:80]
     if (event.competition_mode or "OPEN") == "INTER_HOUSE":
         house_a = canonical_house_name(data.get("participant_a_house")) or canonical_house_name(data["participant_a"])
         house_b = canonical_house_name(data.get("participant_b_house")) or canonical_house_name(data["participant_b"])
@@ -547,6 +557,8 @@ def create_match(event_id: int, payload: MatchIn, user: models.User = Depends(cu
             raise HTTPException(422, detail={"message": "Select an official house affiliation for both participants in an inter-house fixture.", "houses": HOUSE_NAMES})
         if house_a == house_b:
             raise HTTPException(422, "An inter-house fixture must be between two different houses")
+        data["participant_a"] = house_a
+        data["participant_b"] = house_b
     else:
         house_a = canonical_house_name(data.get("participant_a_house"))
         house_b = canonical_house_name(data.get("participant_b_house"))
@@ -564,6 +576,7 @@ def patch_match(match_id: int, payload: MatchPatch, user: models.User = Depends(
     if not match: raise HTTPException(404, "Match not found")
     require_event_permission(user, match.event_id, "manage_fixtures", db)
     changes = payload.model_dump(exclude_unset=True)
+    if "group_name" in changes: changes["group_name"] = (changes["group_name"] or "").strip()[:80]
     event = db.get(models.Event, match.event_id)
     if event:
         next_a = changes.get("participant_a", match.participant_a)
@@ -582,6 +595,8 @@ def patch_match(match_id: int, payload: MatchPatch, user: models.User = Depends(
             # Persist canonical spellings if the fixture is inter-house.
             changes["participant_a_house"] = house_a
             changes["participant_b_house"] = house_b
+            changes["participant_a"] = house_a
+            changes["participant_b"] = house_b
         else:
             if (raw_house_a and not house_a) or (raw_house_b and not house_b):
                 raise HTTPException(422, "House affiliations must use the official house list")

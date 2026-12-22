@@ -143,3 +143,13 @@ npm run build
 - Neon Free currently scales to zero after five idle minutes. Test wake-up behaviour during rehearsals and consider usage-based Launch with scale-to-zero disabled for the live event window.
 - Confirm Vercel plan eligibility: its current Hobby terms limit use to personal or non-commercial projects.
 - Test the production deployment with the event team before distributing the public URL.
+
+
+### Vercel backend dependency detection
+
+For the separate backend Vercel project, set Root Directory to `backend`. Keep the default Install and Build commands. Both `requirements.txt` and `pyproject.toml` declare Python runtime dependencies. The Vercel build runs `verify_vercel_deps.py` after installation and fails immediately if `fastapi` or another required import is missing. See `DEPLOYMENT-GUIDE.md` for troubleshooting.
+
+
+### Vercel Python dependency build check
+
+The backend declares the same pinned dependencies in `requirements.txt` and `pyproject.toml`. Vercel runs `verify_vercel_deps.py` after dependency installation to ensure required modules and `app.main:app` are importable. For the backend Vercel project, set Root Directory to `backend` and leave custom Install/Build Command overrides unset. See `DEPLOYMENT-GUIDE.md` if you see `ModuleNotFoundError: No module named fastapi`.

@@ -313,8 +313,8 @@ def test_inter_house_event_requires_two_distinct_official_houses():
         'title': 'Opening match', 'participant_a': 'Player A', 'participant_b': 'Player B', 'participant_a_house': 'sundarbans', 'participant_b_house': 'SARANDA'
     })
     assert valid.status_code == 200, valid.text
-    assert valid.json()['participant_a'] == 'Player A'
-    assert valid.json()['participant_b'] == 'Player B'
+    assert valid.json()['participant_a'] == 'Sundarbans'
+    assert valid.json()['participant_b'] == 'Saranda'
     assert valid.json()['participant_a_house'] == 'Sundarbans'
     assert valid.json()['participant_b_house'] == 'Saranda'
     same_house = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
@@ -366,8 +366,8 @@ def test_inter_house_fixture_affiliations_can_be_updated_independently():
         'participant_a_house': 'bandipur', 'participant_b_house': 'KAZIRANGA',
     })
     assert updated.status_code == 200, updated.text
-    assert updated.json()['participant_a'] == 'Player One'
-    assert updated.json()['participant_b'] == 'Player Two'
+    assert updated.json()['participant_a'] == 'Bandipur'
+    assert updated.json()['participant_b'] == 'Kaziranga'
     assert updated.json()['participant_a_house'] == 'Bandipur'
     assert updated.json()['participant_b_house'] == 'Kaziranga'
 
@@ -395,15 +395,16 @@ def test_inter_house_result_can_be_entered_by_house_and_publicly_shows_affiliati
         'score': {'player_a': 21, 'player_b': 17}, 'result_summary': 'Player A won 21-17', 'winner': 'sundarbans',
     })
     assert submitted.status_code == 200, submitted.text
-    assert submitted.json()['winner'] == 'Player A'
+    assert submitted.json()['winner'] == 'Sundarbans'
     assert client.post(f'/api/admin/matches/{match_id}/approve-result', headers=headers).status_code == 200
     assert client.post(f'/api/admin/matches/{match_id}/publish-result', headers=headers).status_code == 200
 
     public = client.get(f'/api/public/matches/{match_id}')
     assert public.status_code == 200
+    assert public.json()['participant_a'] == 'Sundarbans'
     assert public.json()['participant_a_house'] == 'Sundarbans'
     assert public.json()['participant_b_house'] == 'Saranda'
-    assert public.json()['winner'] == 'Player A'
+    assert public.json()['winner'] == 'Sundarbans'
 
 
 def test_inter_house_mode_cannot_be_enabled_until_existing_fixtures_have_house_affiliations():
@@ -574,3 +575,66 @@ def test_vercel_environment_defaults_to_production_and_fails_closed():
         env=environment, capture_output=True, text=True, check=True,
     )
     assert result.stdout.strip() == "production"
+
+
+def test_inter_house_fixture_uses_only_official_house_names_as_sides():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {access}'}
+    created = client.post('/api/admin/events', headers=headers, json={
+        'name': 'House-only fixture test', 'category': 'PHYSICAL_SPORT',
+        'sport_type': 'Test sport', 'competition_mode': 'INTER_HOUSE'
+    })
+    assert created.status_code == 200, created.text
+    event_id = created.json()['id']
+    fixture = client.post(f'/api/admin/events/{event_id}/matches', headers=headers, json={
+        'title': 'League match', 'participant_a': 'custom name should be ignored',
+        'participant_b': 'another custom name', 'participant_a_house': 'Sundarbans',
+        'participant_b_house': 'Nilgiri', 'status': 'UPCOMING'
+    })
+    assert fixture.status_code == 200, fixture.text
+    data = fixture.json()
+    assert data['participant_a'] == 'Sundarbans'
+    assert data['participant_b'] == 'Nilgiri'
+    assert data['participant_a_house'] == 'Sundarbans'
+    assert data['participant_b_house'] == 'Nilgiri'
+    assert client.post(f'/api/admin/events/{event_id}/matches', headers=headers, json={
+        'title': 'Invalid same-house fixture', 'participant_a_house': 'Sundarbans',
+        'participant_b_house': 'Sundarbans'
+    }).status_code == 422
+
+
+def test_publishing_event_updates_public_feed_and_status():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {access}'}
+    created = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Publish flow test', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Test sport'
+    })
+    assert created.status_code == 200, created.text
+    event = created.json()
+    assert event['published'] is False
+    published = client.patch(f"/api/admin/events/{event['id']}", headers=headers, json={'published': True})
+    assert published.status_code == 200, published.text
+    assert published.json()['published'] is True
+    assert published.json()['status'] == 'PUBLISHED'
+    public_events = client.get('/api/public/events').json()
+    assert any(item['slug'] == event['slug'] for item in public_events)
+    hidden = client.patch(f"/api/admin/events/{event['id']}", headers=headers, json={'published': False})
+    assert hidden.json()['status'] == 'DRAFT'
+    assert not any(item['slug'] == event['slug'] for item in client.get('/api/public/events').json())
+
+
+def test_fixture_group_name_is_saved_and_returned():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    event = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Grouped House Football', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Football',
+        'competition_mode': 'INTER_HOUSE', 'published': True,
+    }).json()
+    created = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Group A opener', 'group_name': 'Group A', 'participant_a': 'Sundarbans', 'participant_b': 'Nilgiri',
+    })
+    assert created.status_code == 200, created.text
+    assert created.json()['group_name'] == 'Group A'
+    public = client.get(f"/api/public/events/{event['slug']}")
+    assert public.status_code == 200
+    assert public.json()['matches'][0]['group_name'] == 'Group A'

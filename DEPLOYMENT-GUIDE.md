@@ -303,3 +303,28 @@ Vercel's current Terms state that the Hobby plan is for personal or non-commerci
 - There is no email invitation/password-reset workflow in the current release; Core creates staff accounts and shares credentials securely.
 - Confirm that your Vercel account's plan terms fit this official event use. The free Hobby plan is restricted to personal or non-commercial use; Vercel's terms and plan details can change.
 - Check Neon usage and billing limits before event day. For a public tournament day, avoid a database tier that could pause or suspend compute unexpectedly.
+
+
+## Backend Vercel dependency installation (important)
+
+The backend Vercel project must have its **Root Directory set to `backend`**. The backend root contains both `requirements.txt` and `pyproject.toml`; both declare the pinned runtime dependencies. Do not set the backend project's Install Command to `npm install`, and do not set a custom Build Command that bypasses the Python framework build. Leave Build and Install commands at their Vercel defaults.
+
+The `pyproject.toml` explicitly declares FastAPI and the other runtime packages, selects `app.main:app`, and runs `verify_vercel_deps.py` after dependency installation. This build check imports FastAPI, SQLAlchemy, Psycopg and the app entrypoint. If Vercel fails to install Python packages, deployment now fails during the build with a clear import error instead of deploying a function that later returns `FUNCTION_INVOCATION_FAILED`.
+
+When checking the Vercel backend Build Logs, confirm that the build is operating from the `backend` project root and that Python dependencies are being installed from the backend dependency manifest. If the log contains no Python dependency-install step, open Project Settings → Build and Deployment and correct Root Directory to `backend`; also remove any custom Node.js Install Command. Confirm that `backend/requirements.txt`, `backend/pyproject.toml`, `backend/.python-version`, and `backend/verify_vercel_deps.py` are committed to GitHub.
+
+
+## Fix for `ModuleNotFoundError: No module named fastapi` on Vercel
+
+The backend now declares its pinned runtime dependencies in **both** `requirements.txt` and the standard `[project].dependencies` section of `pyproject.toml`. Vercel's Python runtime detects the framework from either dependency manifest. The build also runs `verify_vercel_deps.py` after dependency installation; it imports FastAPI, SQLAlchemy, Psycopg and the `app.main:app` entrypoint. A missing package should now fail the deployment build rather than first appearing as a runtime HTTP 500.
+
+For the separate backend Vercel project, open **Settings → Build and Deployment** and verify the following exactly:
+
+- **Root Directory:** `backend` (not the repository root and not `backend/app`).
+- **Framework Preset:** FastAPI if offered by the dashboard; otherwise leave framework detection on automatic/Other as supported by the project UI.
+- **Install Command:** leave the Vercel default. Remove overrides such as `npm install`.
+- **Build Command:** leave the Vercel default. Remove custom commands that bypass the Python runtime build.
+- **Output Directory:** leave unset/default.
+- Confirm `requirements.txt`, `pyproject.toml`, `.python-version`, `vercel.json`, and `verify_vercel_deps.py` are present inside the backend project root in the GitHub commit.
+
+After changing settings, redeploy without using the previous build cache for the first diagnostic deployment. In the build log, look for Python dependency installation and the `[vercel-build-check]` lines. If the build fails at `verify_vercel_deps.py`, the error now identifies the exact missing package. If the runtime still reports `No module named fastapi`, the backend Vercel project is almost certainly pointed at the wrong Root Directory or an Install/Build override is preventing Python dependency discovery.

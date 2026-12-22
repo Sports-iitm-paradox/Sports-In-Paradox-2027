@@ -24,3 +24,5 @@ def initialize_schema() -> None:
             connection.execute(text("ALTER TABLE matches ADD COLUMN participant_a_house VARCHAR(120) NOT NULL DEFAULT ''"))
         if "participant_b_house" not in match_columns:
             connection.execute(text("ALTER TABLE matches ADD COLUMN participant_b_house VARCHAR(120) NOT NULL DEFAULT ''"))
+        if "group_name" not in match_columns:
+            connection.execute(text("ALTER TABLE matches ADD COLUMN group_name VARCHAR(80) NOT NULL DEFAULT ''"))

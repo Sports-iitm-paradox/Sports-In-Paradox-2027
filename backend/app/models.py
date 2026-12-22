@@ -58,6 +58,7 @@ class Match(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(180))
     round_name: Mapped[str] = mapped_column(String(100), default="")
+    group_name: Mapped[str] = mapped_column(String(80), default="")
     category_name: Mapped[str] = mapped_column(String(100), default="")
     participant_a: Mapped[str] = mapped_column(String(150))
     participant_b: Mapped[str] = mapped_column(String(150), default="")
