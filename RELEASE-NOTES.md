@@ -39,3 +39,10 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Replaced raw `side_a` and `side_b` labels in public results with a clean scoreline. The score is shown as two values separated by a colon, alongside the actual participant names.
 - Improved result and fixture typography, spacing, contrast, and responsive behaviour.
 - No database migration is required.
+
+
+## Duplicate house-name cleanup
+
+- Fixture rows no longer repeat a house label beneath the participant name when both refer to the same house. Comparison is trimmed and case-insensitive to avoid false mismatches caused by whitespace or casing.
+- Public results suppress a result summary when it simply repeats both participant names and the already-visible numeric scoreline.
+- Distinct participant/team names and genuinely descriptive result summaries remain visible.
