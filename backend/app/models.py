@@ -1,0 +1,130 @@
+from datetime import datetime, timezone
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, Integer, Float, UniqueConstraint, Index
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from .database import Base
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(180), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(500))
+    department_role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    assignments: Mapped[list["EventAssignment"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+class Event(Base):
+    __tablename__ = "events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    category: Mapped[str] = mapped_column(String(40))  # PHYSICAL_SPORT, ATHLETICS, CHESS
+    sport_type: Mapped[str] = mapped_column(String(80))
+    competition_mode: Mapped[str] = mapped_column(String(20), default="OPEN", nullable=False)  # INTER_HOUSE or OPEN
+    tagline: Mapped[str] = mapped_column(String(250), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    banner_url: Mapped[str] = mapped_column(String(500), default="")
+    accent: Mapped[str] = mapped_column(String(30), default="#d8f36a")
+    status: Mapped[str] = mapped_column(String(30), default="PUBLISHED")
+    published: Mapped[bool] = mapped_column(Boolean, default=True)
+    page_config: Mapped[str] = mapped_column(Text, default="{}")
+    scoring_config: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    matches: Mapped[list["Match"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+    announcements: Mapped[list["Announcement"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+    sections: Mapped[list["CustomSection"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+    assignments: Mapped[list["EventAssignment"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+
+class EventAssignment(Base):
+    __tablename__ = "event_assignments"
+    __table_args__ = (UniqueConstraint("user_id", "event_id", "event_role", name="uq_user_event_role"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    event_role: Mapped[str] = mapped_column(String(40))
+    permissions: Mapped[str] = mapped_column(Text, default="[]")
+    user: Mapped[User] = relationship(back_populates="assignments")
+    event: Mapped[Event] = relationship(back_populates="assignments")
+
+class Match(Base):
+    __tablename__ = "matches"
+    __table_args__ = (Index("ix_match_event_start", "event_id", "scheduled_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    round_name: Mapped[str] = mapped_column(String(100), default="")
+    category_name: Mapped[str] = mapped_column(String(100), default="")
+    participant_a: Mapped[str] = mapped_column(String(150))
+    participant_b: Mapped[str] = mapped_column(String(150), default="")
+    participant_a_house: Mapped[str] = mapped_column(String(120), default="")
+    participant_b_house: Mapped[str] = mapped_column(String(120), default="")
+    venue: Mapped[str] = mapped_column(String(180), default="To be announced")
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="UPCOMING")
+    score: Mapped[str] = mapped_column(Text, default="{}")
+    result_summary: Mapped[str] = mapped_column(String(300), default="")
+    winner: Mapped[str] = mapped_column(String(150), default="")
+    result_state: Mapped[str] = mapped_column(String(30), default="NONE") # NONE, SUBMITTED, APPROVED, PUBLISHED, REJECTED
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+    event: Mapped[Event] = relationship(back_populates="matches")
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    body: Mapped[str] = mapped_column(Text)
+    priority: Mapped[str] = mapped_column(String(20), default="NORMAL")
+    published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    event: Mapped[Event] = relationship(back_populates="announcements")
+
+class CustomSection(Base):
+    __tablename__ = "custom_sections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(150))
+    section_type: Mapped[str] = mapped_column(String(30), default="RICH_TEXT")
+    content: Mapped[str] = mapped_column(Text, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    event: Mapped[Event] = relationship(back_populates="sections")
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), nullable=True)
+    action: Mapped[str] = mapped_column(String(80))
+    entity_type: Mapped[str] = mapped_column(String(60))
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class PerformanceResult(Base):
+    __tablename__ = "performance_results"
+    __table_args__ = (Index("ix_performance_event_category", "event_id", "category_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    category_name: Mapped[str] = mapped_column(String(120))
+    participant_name: Mapped[str] = mapped_column(String(160))
+    house_name: Mapped[str] = mapped_column(String(120), default="")
+    performance_label: Mapped[str] = mapped_column(String(100), default="Performance")
+    performance_value: Mapped[float] = mapped_column(Float)
+    performance_unit: Mapped[str] = mapped_column(String(30), default="")
+    direction: Mapped[str] = mapped_column(String(10), default="ASC")  # ASC for time, DESC for distance/height
+    note: Mapped[str] = mapped_column(String(300), default="")
+    result_state: Mapped[str] = mapped_column(String(30), default="SUBMITTED")
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)

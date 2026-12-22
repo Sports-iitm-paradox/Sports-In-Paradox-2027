@@ -1,0 +1,23 @@
+services:
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: sqlite:////data/sports_paradox.db
+      JWT_SECRET: ${JWT_SECRET:-replace-this-before-deployment-with-a-long-random-secret}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      SEED_DEMO: ${SEED_DEMO:-true}
+    volumes:
+      - sports-data:/data
+    ports:
+      - "8000:8000"
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+volumes:
+  sports-data:

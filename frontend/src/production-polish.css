@@ -1,0 +1,301 @@
+/* Final production interaction polish. Keep the ClutchTime visual system; normalise controls. */
+:root {
+  --control-radius: 11px;
+  --control-height: 44px;
+  --control-ring: rgba(215, 255, 54, .22);
+}
+
+button, [role="button"], a.button, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled) { cursor: pointer; }
+button:disabled, input:disabled, select:disabled, textarea:disabled {
+  cursor: not-allowed !important;
+  opacity: .52 !important;
+}
+
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 3px;
+}
+
+.button, a.button {
+  min-height: 44px !important;
+  padding: 11px 16px !important;
+  border-radius: var(--control-radius) !important;
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+  white-space: normal;
+  text-align: center;
+  transition: background-color .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease;
+}
+.button:not(:disabled):active, .mini-action:not(:disabled):active, .icon-button:not(:disabled):active {
+  transform: translateY(1px);
+}
+.button-dark:hover:not(:disabled) {
+  background: #303540 !important;
+  border-color: var(--line-strong) !important;
+}
+.button-lime:hover:not(:disabled), .mini-action:not(.subtle):hover:not(:disabled) {
+  background: var(--accent-hover) !important;
+}
+.button-light:hover:not(:disabled) {
+  border-color: var(--accent) !important;
+  background: var(--panel-3) !important;
+}
+.mini-action {
+  min-height: 36px !important;
+  padding: 8px 12px !important;
+  border-radius: 9px !important;
+  font-size: 10px !important;
+  line-height: 1.2 !important;
+  white-space: normal;
+}
+.icon-button, .modal-close, .admin-mobile-menu, .mobile-menu {
+  min-width: 40px !important;
+  min-height: 40px !important;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px !important;
+}
+.modal-close { width: 40px !important; height: 40px !important; }
+.admin-nav button, .logout-button, .public-view-link {
+  min-height: 44px;
+  border-radius: 9px !important;
+  font-size: 12px !important;
+}
+.sport-pill, .filter-chip, .fixture-tabs button {
+  min-height: 38px;
+  padding: 8px 14px !important;
+  border-radius: 999px !important;
+  font-size: 11px !important;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fixture-tabs { scrollbar-width: thin; }
+.fixture-tabs button[aria-selected="true"], .sport-pill.active, .filter-chip.active {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* Forms: aligned labels, predictable height, readable text, consistent spacing. */
+.form-stack, .form-grid, .inline-form, .performance-entry-form, .add-section-form {
+  min-width: 0;
+}
+.form-stack { gap: 16px !important; }
+.form-stack label, .form-grid label, .manager-card label, .modal-card label,
+.inline-form label, .performance-entry-form label, .add-section-form label {
+  min-width: 0;
+  color: #cbd0d8 !important;
+  font-size: 11px !important;
+  font-weight: 650 !important;
+  line-height: 1.4 !important;
+  gap: 7px !important;
+}
+.form-stack input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.form-stack select, .form-stack textarea,
+.form-grid input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.form-grid select, .form-grid textarea,
+.manager-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.manager-card select, .manager-card textarea,
+.modal-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.modal-card select, .modal-card textarea,
+.inline-form input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.inline-form select, .inline-form textarea,
+.performance-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.performance-entry-form select,
+.custom-section-edit-fields input, .custom-section-edit-fields textarea,
+.fixture-status-select, .house-filter-row select {
+  min-width: 0;
+  min-height: var(--control-height) !important;
+  padding: 10px 13px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: var(--control-radius) !important;
+  background-color: #1b1e25 !important;
+  color: var(--text) !important;
+  font: 500 13px/1.35 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif !important;
+  box-shadow: none !important;
+}
+.form-stack textarea, .form-grid textarea, .manager-card textarea,
+.modal-card textarea, .inline-form textarea, .performance-entry-form textarea,
+.custom-section-edit-fields textarea {
+  min-height: 100px !important;
+  resize: vertical;
+}
+input::placeholder, textarea::placeholder { color: #737b87 !important; opacity: 1; }
+input:focus, select:focus, textarea:focus {
+  border-color: rgba(215,255,54,.72) !important;
+  box-shadow: 0 0 0 3px var(--control-ring) !important;
+  outline: none !important;
+}
+select { color-scheme: dark; }
+input[type="datetime-local"], input[type="date"], input[type="time"] { color-scheme: dark; }
+input[type="color"] {
+  width: 58px !important;
+  min-height: 44px !important;
+  padding: 4px !important;
+  border-radius: 10px !important;
+  cursor: pointer;
+}
+
+/* Native checkboxes stay native, but large enough for reliable touch input. */
+input[type="checkbox"], input[type="radio"] {
+  width: 18px !important;
+  height: 18px !important;
+  min-width: 18px !important;
+  min-height: 18px !important;
+  margin: 0 2px 0 0 !important;
+  accent-color: var(--accent) !important;
+  flex: 0 0 18px;
+  cursor: pointer;
+}
+.permission-checks { gap: 8px !important; }
+.permission-checks label {
+  min-height: 42px;
+  padding: 8px 10px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 9px !important;
+  background: var(--panel-3) !important;
+  color: var(--text) !important;
+  font-size: 11px !important;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.permission-checks label:has(input:checked) {
+  border-color: rgba(215,255,54,.35) !important;
+  background: var(--accent-soft) !important;
+}
+.permission-checks label:has(input:disabled) { cursor: default; }
+.module-picker { gap: 9px !important; }
+.module-option {
+  min-height: 64px;
+  padding: 12px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 11px !important;
+  background: var(--panel-2) !important;
+  cursor: pointer;
+}
+.module-option.selected {
+  border-color: rgba(215,255,54,.46) !important;
+  background: var(--accent-soft) !important;
+}
+.module-option > span:nth-child(2) { gap: 4px !important; }
+.module-option b { color: var(--text) !important; font-size: 12px !important; }
+.module-option small { color: var(--muted) !important; font-size: 10px !important; line-height: 1.35; }
+.module-check { border-radius: 7px !important; width: 21px !important; height: 21px !important; }
+
+/* Toggle switch must remain keyboard accessible (not display:none). */
+.toggle-label {
+  position: relative;
+  min-height: 44px;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 6px 0;
+}
+.toggle-label input[type="checkbox"] {
+  position: absolute !important;
+  right: 0;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 1px !important;
+  min-height: 1px !important;
+  opacity: 0;
+}
+.toggle-ui {
+  display: block;
+  position: relative;
+  flex: 0 0 44px;
+  width: 44px !important;
+  height: 26px !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 999px !important;
+  background: var(--panel-4) !important;
+  transition: background .16s ease, border-color .16s ease;
+}
+.toggle-ui::after {
+  width: 18px !important;
+  height: 18px !important;
+  top: 3px !important;
+  left: 3px !important;
+  background: #f4f5f7 !important;
+  transition: transform .16s ease;
+}
+.toggle-label input:checked + .toggle-ui {
+  border-color: var(--accent) !important;
+  background: var(--accent) !important;
+}
+.toggle-label input:checked + .toggle-ui::after {
+  transform: translateX(18px);
+  background: #10120b !important;
+}
+.toggle-label:focus-within .toggle-ui {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 3px;
+}
+
+/* Alignment, responsive tables and dialogs. */
+.button-row { gap: 10px !important; align-items: center; }
+.manager-card, .dashboard-card, .modal-card, .inline-form { min-width: 0; }
+.manager-card-heading { align-items: center !important; gap: 12px; }
+.manager-card-heading > div { min-width: 0; }
+.manager-card-heading h2 { line-height: 1.2 !important; }
+.admin-fixture-actions { flex-wrap: wrap; justify-content: flex-end; }
+.fixture-status-control { min-width: 136px; }
+.team-row-actions { flex-wrap: wrap; }
+.performance-admin-row { min-width: 0; }
+.points-table-wrap, .performance-table, .team-table { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.points-table, .performance-table { min-width: 540px; }
+.table-footnote { line-height: 1.5; }
+.modal-backdrop { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
+.modal-card { width: min(100%, 620px) !important; max-height: min(90dvh, 920px) !important; padding: 26px !important; border-radius: 18px !important; }
+.modal-card .modal-close { position: sticky; float: right; top: 0; margin: -6px -6px 4px auto; z-index: 2; }
+.form-error, .success-message { align-items: flex-start; font-size: 12px !important; line-height: 1.45; }
+.helper-copy, .callout-note, .role-note { font-size: 11px !important; line-height: 1.55 !important; }
+
+@media (min-width: 1100px) {
+  .admin-content { padding-top: 32px !important; }
+  .manager-grid { align-items: start; gap: 16px !important; }
+  .manager-card { padding: 22px !important; }
+}
+
+@media (max-width: 760px) {
+  :root { --control-height: 48px; }
+  .button, a.button { min-height: 46px !important; }
+  .mini-action { min-height: 40px !important; padding: 9px 12px !important; }
+  .icon-button, .modal-close { min-width: 44px !important; min-height: 44px !important; width: 44px; height: 44px; }
+  .form-stack label, .form-grid label, .manager-card label, .modal-card label,
+  .inline-form label, .performance-entry-form label, .add-section-form label {
+    font-size: 12px !important;
+  }
+  .form-stack input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .form-stack select, .form-stack textarea,
+  .form-grid input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .form-grid select, .form-grid textarea,
+  .manager-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .manager-card select, .manager-card textarea,
+  .modal-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .modal-card select, .modal-card textarea,
+  .inline-form input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .inline-form select, .inline-form textarea,
+  .performance-entry-form input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .performance-entry-form select,
+  .custom-section-edit-fields input, .custom-section-edit-fields textarea,
+  .fixture-status-select, .house-filter-row select {
+    font-size: 16px !important; /* Prevents iOS Safari focus zoom. */
+  }
+  .form-grid, .performance-entry-form, .add-section-form { gap: 12px !important; }
+  .permission-checks { grid-template-columns: 1fr !important; }
+  .permission-checks label { min-height: 46px; font-size: 12px !important; }
+  .module-option { min-height: 68px; }
+  .modal-backdrop { align-items: end; padding: 8px 8px max(8px, env(safe-area-inset-bottom)); }
+  .modal-card { width: 100% !important; max-height: 92dvh !important; border-radius: 18px 18px 12px 12px !important; padding: 20px 16px max(20px, env(safe-area-inset-bottom)) !important; }
+  .admin-fixture-actions { justify-content: flex-start; }
+  .button-row > .button { flex: 1 1 150px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}

@@ -1,0 +1,482 @@
+import { useEffect, useMemo, useState, FormEvent } from 'react'
+import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Award, Bell, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock3, Footprints, Home, LayoutDashboard, LogIn, LogOut, Menu, Newspaper, Plus, Search, Shield, SlidersHorizontal, Table2, Trophy, Users, X } from 'lucide-react'
+import { del, get, getToken, patch, post, setToken } from './lib/api'
+import { HOUSE_NAMES } from './lib/types'
+import type { Announcement, Event, Match, Overview, Performance, PublicFixture, Section, User } from './lib/types'
+
+const categoryLabel: Record<string,string> = { PHYSICAL_SPORT:'Physical sports', ATHLETICS:'Athletics', CHESS:'Chess' }
+const moduleNames: Record<string,string> = { OVERVIEW:'Overview', SCHEDULE:'Schedule & fixtures', RESULTS:'Results', POINTS_TABLE:'Points table', LEADERBOARD:'Leaderboard', ANNOUNCEMENTS:'Announcements', RULES:'Rules & regulations', CATEGORIES:'Categories', DRAWS:'Draws & brackets', PAIRINGS:'Pairings', STANDINGS:'Standings', ROUTE:'Route information', GALLERY:'Gallery', VENUES:'Venue information', PARTICIPANTS:'Participants' }
+const allModules = Object.keys(moduleNames)
+const safeExternalUrl = (value:string) => /^https?:\/\//i.test(value.trim()) ? value.trim() : ''
+const permissionOptions = [{id:'view',label:'View event'}, {id:'edit_content',label:'Edit event page'}, {id:'manage_fixtures',label:'Manage fixtures'}, {id:'submit_results',label:'Submit results'}, {id:'approve_results',label:'Approve results'}, {id:'publish',label:'Publish updates/results'}, {id:'manage_announcements',label:'Manage announcements'}, {id:'manage_sections',label:'Manage custom sections'}, {id:'manage_event_team',label:'Manage event volunteers'}]
+const rolePermissions:Record<string,string[]> = {SUPER_COORDINATOR:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],COORDINATOR:['view','edit_content','manage_fixtures','submit_results','manage_announcements','manage_sections'],VOLUNTEER:['view','submit_results'],EVENT_HEAD:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],EVENT_DEPUTY_HEAD:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],EVENT_VOLUNTEER:['view','submit_results']}
+
+function App() {
+  return <Routes>
+    <Route path="/" element={<PublicHome/>}/>
+    <Route path="/events/:slug" element={<PublicEventPage/>}/>
+    <Route path="/matches/:matchId" element={<PublicMatchPage/>}/>
+    <Route path="/admin" element={<AdminLogin/>}/>
+    <Route path="/manage/*" element={<AdminDashboard/>}/>
+    <Route path="*" element={<NotFound/>}/>
+  </Routes>
+}
+
+function PublicHeader() {
+  return <header className="public-header">
+    <Link to="/" className="brand" aria-label="Paradox Sports home"><span className="brand-mark">P</span><span>PARADOX <b>SPORTS</b></span></Link>
+    <nav aria-label="Public navigation">
+      <a href="/#competitions">Competitions</a>
+      <a href="/#updates">Announcements</a>
+      <Link to="/admin" className="admin-link">Team sign in <ArrowUpRight size={14}/></Link>
+    </nav>
+    <span className="public-header-context">Official portal · 2027</span>
+  </header>
+}
+function PublicFooter() { return <footer className="public-footer"><span>SPORTS AT PARADOX 2027</span><span>Official sports information portal · IIT Madras BS</span><Link to="/admin">Team login <ArrowUpRight size={13}/></Link></footer> }
+
+function PublicBottomNav() {
+  return <nav className="public-bottom-nav" aria-label="Main app navigation">
+    <NavLink to="/" end className={({isActive})=>isActive?'active':''}><Home size={19}/><span>Home</span></NavLink>
+    <a href="/#match-centre"><CalendarDays size={19}/><span>Matches</span></a>
+    <a href="/#updates"><Newspaper size={19}/><span>Updates</span></a>
+    <Link to="/admin"><Users size={19}/><span>Team</span></Link>
+  </nav>
+}
+
+function PublicHome() {
+  const [events,setEvents] = useState<Event[]>([])
+  const [updates,setUpdates] = useState<Announcement[]>([])
+  const [fixtures,setFixtures] = useState<PublicFixture[]>([])
+  const [loading,setLoading] = useState(true)
+  const [error,setError] = useState('')
+  const [query,setQuery] = useState('')
+  const [activeSport,setActiveSport] = useState('ALL')
+  const [fixtureTab,setFixtureTab] = useState('UPCOMING')
+  const [activeHouse,setActiveHouse] = useState('ALL')
+  useEffect(()=>{
+    let active = true
+    const refresh = async (initial = false) => {
+      try {
+        const [e, a, f] = await Promise.all([
+          get<Event[]>('/public/events'),
+          get<Announcement[]>('/public/announcements'),
+          get<PublicFixture[]>('/public/fixtures')
+        ])
+        if (!active) return
+        setEvents(e); setUpdates(a); setFixtures(f); setError('')
+      } catch (err) {
+        if (active && initial) setError((err as Error).message)
+      } finally {
+        if (active && initial) setLoading(false)
+      }
+    }
+    void refresh(true)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh(false)
+    }, 20000)
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(false) }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+  },[])
+  const sports = useMemo(()=>Array.from(new Set(events.map(e=>e.sport_type.trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b)),[events])
+  const filteredEvents = useMemo(()=>events.filter(e=>`${e.name} ${e.sport_type} ${e.category}`.toLowerCase().includes(query.toLowerCase())&&(activeSport==='ALL'||e.sport_type===activeSport||e.category===activeSport)),[events,query,activeSport])
+  const sportFixtures = useMemo(()=>activeSport==='ALL'?fixtures:fixtures.filter(f=>f.sport_type===activeSport||f.category===activeSport),[fixtures,activeSport])
+  const selectedFixtures = useMemo(()=>activeHouse==='ALL'?sportFixtures:sportFixtures.filter(f=>f.competition_mode==='INTER_HOUSE'&&(f.participant_a_house===activeHouse||f.participant_b_house===activeHouse||f.participant_a===activeHouse||f.participant_b===activeHouse)),[sportFixtures,activeHouse])
+  const liveFixtures = useMemo(()=>selectedFixtures.filter(f=>['LIVE','IN_PROGRESS'].includes(f.status.toUpperCase())),[selectedFixtures])
+  const visibleFixtures = useMemo(()=>{
+    const now = new Date(); const today = new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime()
+    const dayBefore = today - 86400000
+    const byDate = (f:PublicFixture)=>f.scheduled_at?new Date(f.scheduled_at).getTime():null
+    return selectedFixtures.filter(f=>{
+      const status=f.status.toUpperCase(); const date=byDate(f)
+      if(fixtureTab==='LIVE') return ['LIVE','IN_PROGRESS'].includes(status)
+      if(fixtureTab==='TODAY') return date!==null&&date>=today&&date<today+86400000&&!['COMPLETED','CANCELLED'].includes(status)
+      if(fixtureTab==='YESTERDAY') return date!==null&&date>=dayBefore&&date<today
+      if(fixtureTab==='RESULTS') return status==='COMPLETED'&&f.result_state==='PUBLISHED'
+      return !['COMPLETED','CANCELLED','LIVE','IN_PROGRESS'].includes(status)&&(date===null||date>=today)
+    }).sort((a,b)=>{
+      const da=byDate(a)??Number.MAX_SAFE_INTEGER, db=byDate(b)??Number.MAX_SAFE_INTEGER
+      return da-db
+    })
+  },[selectedFixtures,fixtureTab])
+  const categories = ['PHYSICAL_SPORT','ATHLETICS','CHESS']
+  const setSport=(sport:string)=>{setActiveSport(sport);document.getElementById('match-centre')?.scrollIntoView({behavior:'smooth',block:'start'})}
+  return <div className="public-shell"><PublicHeader/>
+    <main className="sports-home">
+      <section className="sports-quick-nav" aria-label="Sports categories">
+        <button type="button" className={`sport-pill ${activeSport==='ALL'?'active':''}`} onClick={()=>setSport('ALL')} aria-pressed={activeSport==='ALL'}>All sports</button>
+        {sports.map(sport=><button type="button" className={`sport-pill ${activeSport===sport?'active':''}`} key={sport} onClick={()=>setSport(sport)} aria-pressed={activeSport===sport}>{sport}</button>)}
+      </section>
+      <div className="home-context"><span className="home-context-kicker"><i className="live-dot"/> Official sports centre</span><span className="home-context-season">PARADOX · 2027</span></div>
+      <section className="match-centre-section section-pad" id="match-centre">
+        <div className="section-heading match-centre-heading"><div><div className="eyebrow dark-eyebrow">Fixtures and results</div><h2>Match centre</h2></div><div className="match-centre-count"><b>{fixtures.length}</b><span>fixtures in feed · refreshes every 20 sec</span></div></div>
+        {liveFixtures.length>0&&fixtureTab!=='LIVE'&&<div className="live-match-block"><div className="live-section-title"><span><i className="live-pulse"/> Live now</span><small>{liveFixtures.length} {liveFixtures.length===1?'match':'matches'}</small></div><div className="live-match-grid">{liveFixtures.slice(0,3).map(f=><PublicMatchCard match={f} key={f.id} live/>)}</div></div>}
+        {sportFixtures.some(f=>f.competition_mode==='INTER_HOUSE')&&<div className="house-filter-row"><label htmlFor="house-fixture-filter">Filter by house</label><select id="house-fixture-filter" value={activeHouse} onChange={e=>setActiveHouse(e.target.value)}><option value="ALL">All houses</option>{HOUSE_NAMES.map(h=><option key={h} value={h}>{h}</option>)}</select></div>}
+        <div className="fixture-tabs" role="tablist" aria-label="Fixture date filter">
+          {[{id:'YESTERDAY',label:'Yesterday'},{id:'TODAY',label:'Today'},{id:'UPCOMING',label:'Upcoming'},{id:'RESULTS',label:'Results'},{id:'LIVE',label:'Live'}].map(t=><button type="button" key={t.id} role="tab" aria-selected={fixtureTab===t.id} className={fixtureTab===t.id?'active':''} onClick={()=>setFixtureTab(t.id)}>{t.label}{t.id==='LIVE'&&liveFixtures.length>0&&<span className="tab-live-count">{liveFixtures.length}</span>}</button>)}
+        </div>
+        {loading?<div className="loading-block">Loading fixtures <span className="loader"/></div>:error?<div className="error-block">{error}<p>Make sure the API is running, then refresh this page.</p></div>:visibleFixtures.length?<div className="match-list">{visibleFixtures.slice(0,12).map(f=><PublicMatchCard match={f} key={f.id} live={['LIVE','IN_PROGRESS'].includes(f.status.toUpperCase())}/>)}</div>:<div className="match-empty"><div className="match-empty-icon"><CalendarDays size={20}/></div><b>{fixtureTab==='LIVE'?'No live matches right now':fixtureTab==='RESULTS'?'No published results yet':fixtureTab==='TODAY'?'No matches scheduled today':fixtureTab==='YESTERDAY'?'No fixtures from yesterday':'No upcoming fixtures published yet'}</b><p>Event teams will publish confirmed fixtures and results here.</p></div>}
+      </section>
+      <section className="section-pad competitions-section" id="competitions"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">Explore competitions</div><h2>Choose your sport</h2></div><div className="section-aside">Open an event for its full schedule, standings and updates.</div></div>
+        <div className="search-row"><div className="search-box"><Search size={17}/><input aria-label="Search sports and events" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search sports or events..."/></div><span className="count-label">{filteredEvents.length} events</span></div>
+        <div className="category-filter" role="group" aria-label="Filter competition type">
+          {[{id:'ALL',label:'All'},{id:'PHYSICAL_SPORT',label:'Physical sports'},{id:'ATHLETICS',label:'Athletics'},{id:'CHESS',label:'Chess'}].map(item=><button key={item.id} type="button" className={activeCategoryForSport(item.id,activeSport)?'filter-chip active':'filter-chip'} aria-pressed={activeCategoryForSport(item.id,activeSport)} onClick={()=>{setActiveSport(item.id==='ALL'?'ALL':item.id);if(item.id!=='ALL')setQuery('')}}>{item.label}</button>)}
+        </div>
+        {loading?<div className="loading-block">Loading competitions <span className="loader"/></div>:categories.map(cat=>{const group=filteredEvents.filter(e=>e.category===cat);if(!group.length)return null;return <div className="category-group" key={cat}><div className="category-title"><span>{categoryLabel[cat]}</span><span>{group.length} competitions</span></div><div className="event-grid">{group.map(event=><EventCard event={event} key={event.id}/>)}</div></div>})}
+        {!loading&&!error&&filteredEvents.length===0&&<div className="empty-state"><b>No competitions found.</b><p>Try another search or clear the selected category.</p><button type="button" className="mini-action" onClick={()=>{setQuery('');setActiveSport('ALL')}}>Clear filters</button></div>}
+      </section>
+      <section className="updates-section section-pad" id="updates"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">From the organisers</div><h2>Latest updates</h2></div><span className="section-aside">Official notices from the event teams.</span></div><div className="updates-list">{updates.length?updates.slice(0,5).map(u=><div className="update-row" key={u.id}><div className="update-main"><div className="update-meta">{u.event_name} <span>·</span> {new Date(u.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</div><h3>{u.title}</h3><p>{u.body}</p></div><span className={`priority-pill ${u.priority.toLowerCase()}`}>{u.priority.toLowerCase()}</span><Link to={`/events/${u.event_slug}`} aria-label="Open event"><ArrowUpRight/></Link></div>):<div className="no-updates">No announcements published yet. Check back for updates from the event teams.</div>}</div></section>
+    </main><PublicFooter/><PublicBottomNav/></div>
+}
+function PublicMatchPage() {
+  const {matchId=''}=useParams()
+  const [match,setMatch]=useState<PublicFixture|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    let active = true
+    setLoading(true); setError(''); setMatch(null)
+    const refresh = async (initial = false) => {
+      try {
+        const value = await get<PublicFixture>(`/public/matches/${matchId}`)
+        if (active) { setMatch(value); setError('') }
+      } catch (err) {
+        if (active && initial) setError((err as Error).message)
+      } finally {
+        if (active && initial) setLoading(false)
+      }
+    }
+    void refresh(true)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(false) }, 15000)
+    return () => { active = false; window.clearInterval(timer) }
+  },[matchId])
+  if(loading)return <div className="public-shell"><PublicHeader/><div className="loading-block page-loading">Loading match <span className="loader"/></div><PublicBottomNav/></div>
+  if(error||!match)return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Match not found.</h1><p>{error||'This match is not available.'}</p><Link className="button button-lime" to="/">Back to match centre</Link></div><PublicBottomNav/></div>
+  const rawStatus=match.status.toUpperCase()
+  const live=['LIVE','IN_PROGRESS'].includes(rawStatus)
+  const published=match.result_state==='PUBLISHED'
+  const scoreValues=published?Object.values(match.score||{}).filter(v=>v!==null&&v!==undefined).map(String):[]
+  const scheduled=match.scheduled_at?new Date(match.scheduled_at):null
+  const date=scheduled&&!Number.isNaN(scheduled.getTime())?scheduled.toLocaleDateString('en-IN',{weekday:'long',day:'2-digit',month:'long',year:'numeric'}):'Schedule to be announced'
+  const time=scheduled&&!Number.isNaN(scheduled.getTime())?scheduled.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'Time to be announced'
+  const state=live?'LIVE':rawStatus==='COMPLETED'?'FINAL':rawStatus==='POSTPONED'?'POSTPONED':rawStatus==='CANCELLED'?'CANCELLED':'UPCOMING'
+  return <div className="public-shell"><PublicHeader/><main className="match-detail-page">
+    <div className="match-detail-toolbar"><Link to="/" className="back-to-matches"><ArrowLeft size={16}/> Match centre</Link><span className={`match-detail-state ${state.toLowerCase()}`}>{live&&<i/>}{state}</span></div>
+    <section className={`match-detail-scoreboard ${live?'is-live':''}`}>
+      <div className="match-detail-heading"><span>{match.event_name} · {match.round_name||match.category_name||match.sport_type}</span><h1>{match.title}</h1></div>
+      <div className="match-detail-teams">
+        <div className="match-detail-team"><span className="team-crest team-crest-large">{shortTeamName(match.participant_a)}</span><b>{match.participant_a}</b>{match.participant_a_house&&<small className="match-house-label">{match.participant_a_house}</small>}</div>
+        <div className="match-detail-score"><strong>{published&&scoreValues.length?scoreValues.slice(0,2).join(' : '):'VS'}</strong><span>{published?(match.result_summary||'Full time'):live?'Match in progress':state==='POSTPONED'?'Rescheduled timing will be announced':state==='CANCELLED'?'Match cancelled':time}</span></div>
+        <div className="match-detail-team"><span className="team-crest team-crest-large">{shortTeamName(match.participant_b||'TBA')}</span><b>{match.participant_b||'To be announced'}</b>{match.participant_b_house&&<small className="match-house-label">{match.participant_b_house}</small>}</div>
+      </div>
+      {published&&<div className="match-detail-result"><Trophy size={15}/><span>{match.winner?`${match.winner} won`:match.result_summary||'Official result published'}</span></div>}
+      {!published&&live&&<div className="match-detail-live-note"><i className="live-pulse"/> Live status is being maintained by the event team. Official scores will appear once published.</div>}
+    </section>
+    <section className="match-detail-info-grid">
+      <div className="match-info-card"><span><CalendarDays size={14}/> Date</span><b>{date}</b></div>
+      <div className="match-info-card"><span><Clock3 size={14}/> Start time</span><b>{time}</b></div>
+      <div className="match-info-card"><span><Activity size={14}/> Venue</span><b>{match.venue||'To be announced'}</b></div>
+      <div className="match-info-card"><span><Trophy size={14}/> Competition</span><b>{match.sport_type}</b></div>
+    </section>
+    <section className="match-detail-event-link"><div><span className="eyebrow">Event information</span><b>{match.event_name}</b><p>View the full competition schedule, official results, rules and announcements.</p></div><Link to={`/events/${match.event_slug}`} className="button button-lime">Open event <ArrowUpRight size={15}/></Link></section>
+  </main><PublicFooter/><PublicBottomNav/></div>
+}
+
+function activeCategoryForSport(category:string,activeSport:string){return category==='ALL'?activeSport==='ALL':activeSport===category||activeSport==='ALL'}
+
+function shortTeamName(value:string){const clean=value.trim().split(/\s+/).filter(Boolean);return (clean.length>1?clean.slice(0,2).map(x=>x[0]).join(''):value.slice(0,3)).toUpperCase()}
+function PublicMatchCard({match,live=false}:{match:PublicFixture;live?:boolean}){
+  const scheduled=match.scheduled_at?new Date(match.scheduled_at):null
+  const time=scheduled&&!Number.isNaN(scheduled.getTime())?scheduled.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'Time TBA'
+  const date=scheduled&&!Number.isNaN(scheduled.getTime())?scheduled.toLocaleDateString('en-IN',{day:'2-digit',month:'short'}):'Date TBA'
+  const published=match.result_state==='PUBLISHED'
+  const scoreValues=published?Object.values(match.score||{}).filter(v=>v!==null&&v!==undefined).map(String):[]
+  const rawStatus=match.status.toUpperCase(); const status=live||rawStatus==='IN_PROGRESS'?'LIVE':rawStatus==='COMPLETED'?'FINAL':rawStatus==='POSTPONED'?'POSTPONED':rawStatus==='CANCELLED'?'CANCELLED':'UPCOMING'
+  return <Link to={`/matches/${match.id}`} className={`public-match-card ${live?'is-live':''}`}>
+    <div className="public-match-top"><span>{match.event_name} <i>·</i> {match.round_name||match.category_name||match.sport_type}</span><span className={`match-state ${status.toLowerCase()}`}>{status==='LIVE'&&<i/>}{status}</span></div>
+    <div className="public-match-main"><div className="match-team"><span className="team-crest">{shortTeamName(match.participant_a)}</span><b>{match.participant_a}</b>{match.participant_a_house&&<small className="match-house-label">{match.participant_a_house}</small>}</div><div className="match-middle"><strong>{published&&scoreValues.length?scoreValues.slice(0,2).join(' : '):'VS'}</strong><small>{published?(match.result_summary||'Full time'):live?'In progress':time}</small></div><div className="match-team away"><span className="team-crest">{shortTeamName(match.participant_b||'TBA')}</span><b>{match.participant_b||'To be announced'}</b>{match.participant_b_house&&<small className="match-house-label">{match.participant_b_house}</small>}</div></div>
+    <div className="public-match-bottom"><span><CalendarDays size={13}/>{date} · {time}</span><span><span className="venue-dot"/>{match.venue||'Venue to be announced'}</span><ArrowUpRight size={15}/></div>
+  </Link>
+}
+function EventCard({event}:{event:Event}) {
+  return <Link to={`/events/${event.slug}`} className="event-card">
+    <div className="event-card-top"><span className="event-type">{categoryLabel[event.category]||event.sport_type} · {event.competition_mode==='INTER_HOUSE'?'Inter-house':'Open'}</span><span className="event-arrow"><ArrowUpRight size={16}/></span></div>
+    <div className="event-card-bottom"><h3>{event.name}</h3><p>{event.tagline||event.description||'View event information, schedules and results.'}</p><span className="explore-label">Open event <ArrowRight size={14}/></span></div>
+  </Link>
+}
+
+function PublicEventPage() {
+  const {slug=''}=useParams()
+  const [event,setEvent]=useState<(Event & {matches:Match[];announcements:Announcement[];performances:Performance[]})|null>(null)
+  const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+  useEffect(()=>{
+    let active = true
+    setLoading(true); setError(''); setEvent(null)
+    const refresh = async (initial = false) => {
+      try {
+        const value = await get<Event&{matches:Match[];announcements:Announcement[];performances:Performance[]}>(`/public/events/${slug}`)
+        if (active) { setEvent(value); setError('') }
+      } catch (err) {
+        if (active && initial) setError((err as Error).message)
+      } finally {
+        if (active && initial) setLoading(false)
+      }
+    }
+    void refresh(true)
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(false) }, 20000)
+    return () => { active = false; window.clearInterval(timer) }
+  },[slug])
+  if(loading)return <div className="public-shell"><PublicHeader/><div className="loading-block page-loading">Loading event page <span className="loader"/></div><PublicFooter/><PublicBottomNav/></div>
+  if(error||!event)return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Event not found.</h1><p>{error||'This event is not available.'}</p><Link className="button button-lime" to="/">Back to sports home</Link></div><PublicFooter/><PublicBottomNav/></div>
+  const modules=event.page_config?.modules||['OVERVIEW','SCHEDULE','RESULTS','ANNOUNCEMENTS','RULES']
+  const publishedMatches=event.matches.filter(m=>m.result_state==='PUBLISHED')
+  const table=buildStandings(publishedMatches,event.scoring_config,event.competition_mode)
+  return <div className="public-shell"><PublicHeader/><main className="event-page"><section className="event-hero">
+    <div className="event-hero-content">
+      <div className="eyebrow"><Link to="/">All competitions</Link><ChevronRight size={12}/>{categoryLabel[event.category]}</div>
+      <span className="event-hero-type">{event.sport_type} · Paradox 2027 · {event.competition_mode==='INTER_HOUSE'?'Inter-house':'Open competition'}</span>
+      <h1>{event.name}</h1>
+      <p>{event.tagline||event.description}</p>
+      <div className="event-hero-actions"><span>{event.matches.length} fixtures listed</span><span>{publishedMatches.length} published results</span></div>
+    </div>
+    {event.banner_url&&safeExternalUrl(event.banner_url)&&<img className="event-banner-thumb" src={safeExternalUrl(event.banner_url)} alt={`${event.name} banner`} loading="lazy"/>}
+  </section>
+    <div className="event-content-wrap" id="event-content"><aside className="event-sidebar"><span className="eyebrow dark-eyebrow">In this event</span>{modules.map(m=><a href={`#module-${m}`} key={m}>{moduleNames[m]||m}</a>)}{event.sections.filter(s=>s.visible).map(section=><a href={`#custom-section-${section.id}`} key={`custom-${section.id}`}>{section.title}</a>)}<div className="sidebar-note">Published information is managed by the event team.</div></aside><div className="event-main-content">
+      {modules.includes('OVERVIEW')&&<section className="content-module" id="module-OVERVIEW"><div className="module-label">Overview</div><h2>About the event</h2><p className="lead-copy">{event.description||'Event information will be updated by the organising team.'}</p></section>}
+      {modules.some(m=>['SCHEDULE','DRAWS','PAIRINGS'].includes(m))&&<section className="content-module" id={`module-${modules.find(m=>['SCHEDULE','DRAWS','PAIRINGS'].includes(m))}`}><div className="module-label">Schedule</div><h2>Schedule and fixtures</h2><div className="fixture-list">{event.matches.length?event.matches.map(m=><FixtureRow key={m.id} match={m}/>):<div className="inline-empty">Fixtures will be published here by the event team.</div>}</div></section>}
+      {modules.includes('RESULTS')&&<section className="content-module" id="module-RESULTS"><div className="module-label">Results</div><h2>Results</h2><div className="result-list">{publishedMatches.length?publishedMatches.map(m=><div className="result-row" key={m.id}><span className="result-round">{m.round_name||m.category_name||'Match result'}</span><div className="result-teams"><b>{m.participant_a}</b><span>vs</span><b>{m.participant_b||'—'}</b></div><div className="result-score">{m.score&&Object.keys(m.score).length>0&&<div className="score-breakdown">{Object.entries(m.score).map(([key,value])=><span key={key}><b>{key.replaceAll('_',' ')}</b> {String(value)}</span>)}</div>}{m.result_summary||m.winner||'Result published'}</div><span className="result-winner"><Trophy size={13}/> {m.winner||'Completed'}</span></div>):<div className="inline-empty">Official results will appear here after verification and publication.</div>}</div></section>}
+      {(modules.includes('POINTS_TABLE')||modules.includes('STANDINGS'))&&<section className="content-module" id={`module-${modules.includes('POINTS_TABLE')?'POINTS_TABLE':'STANDINGS'}`}><div className="module-label">Standings</div><h2>{modules.includes('STANDINGS')?'Tournament standings':'Points table'}</h2><PointsTable rows={table} competitionMode={event.competition_mode}/></section>}
+      {modules.includes('LEADERBOARD')&&<section className="content-module" id="module-LEADERBOARD"><div className="module-label">Performance rankings</div><h2>Performance leaderboard</h2><PerformanceLeaderboard rows={event.performances||[]}/></section>}
+      {modules.includes('CATEGORIES')&&<section className="content-module" id="module-CATEGORIES"><div className="module-label">Categories</div><h2>Competition categories</h2><div className="inline-empty">Category details will be listed here by the event team. Use custom sections for category-specific rules and reporting information.</div></section>}
+      {modules.includes('ROUTE')&&<section className="content-module" id="module-ROUTE"><div className="module-label">Route information</div><h2>Route information</h2><div className="inline-empty">The event team will publish the route map, distance markers and reporting instructions here.</div></section>}
+      {modules.includes('ANNOUNCEMENTS')&&<section className="content-module" id="module-ANNOUNCEMENTS"><div className="module-label">Announcements</div><h2>Announcements</h2>{event.announcements.length?<div className="event-notices">{event.announcements.map(a=><article key={a.id}><div className="notice-meta">{new Date(a.created_at).toLocaleString('en-IN')} · {a.priority.toLowerCase()}</div><h3>{a.title}</h3><p>{a.body}</p></article>)}</div>:<div className="inline-empty">No event-specific announcements yet.</div>}</section>}
+      {event.sections.filter(s=>s.visible).map((section,i)=><section className="content-module" id={`custom-section-${section.id}`} key={section.id}><div className="module-label">Additional information</div><h2>{section.title}</h2><SectionContent section={section}/></section>)}
+      {modules.includes('RULES')&&<section className="content-module" id="module-RULES"><div className="module-label">Rules</div><h2>Rules and regulations</h2><div className="inline-empty">Official rules and regulations will be published by the event team.</div></section>}
+    </div></div></main><PublicFooter/><PublicBottomNav/></div>
+}
+function FixtureRow({match}:{match:Match}) { return <div className="fixture-row"><div className="fixture-date"><CalendarDays size={15}/><span>{match.scheduled_at?new Date(match.scheduled_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'}):'TBA'}</span></div><div className="fixture-match"><small>{match.round_name||match.category_name||'Fixture'}</small><b>{match.participant_a} <span>vs</span> {match.participant_b||'—'}</b>{(match.participant_a_house||match.participant_b_house)&&<small className="fixture-house-line">{match.participant_a_house||'—'} vs {match.participant_b_house||'—'}</small>}</div><div className="fixture-venue">{match.venue}</div><span className={`status-chip ${match.status.toLowerCase()}`}>{match.status.replaceAll('_',' ').toLowerCase()}</span></div> }
+function buildStandings(matches:Match[],config:Record<string,unknown>,competitionMode:'INTER_HOUSE'|'OPEN'='OPEN') {
+  const pointsPerWin=Number(config.points_per_win??3),drawPoints=Number(config.points_per_draw??1)
+  const rows:Record<string,{team:string;played:number;won:number;drawn:number;lost:number;points:number}>={}
+  const getRow=(team:string)=>rows[team]??(rows[team]={team,played:0,won:0,drawn:0,lost:0,points:0})
+  if(competitionMode==='INTER_HOUSE') HOUSE_NAMES.forEach(getRow)
+  matches.forEach(m=>{
+    if(!m.participant_a||!m.participant_b)return
+    const houseA=competitionMode==='INTER_HOUSE'?(m.participant_a_house||HOUSE_NAMES.find(h=>h.toLowerCase()===m.participant_a.toLowerCase())||''):m.participant_a
+    const houseB=competitionMode==='INTER_HOUSE'?(m.participant_b_house||HOUSE_NAMES.find(h=>h.toLowerCase()===m.participant_b.toLowerCase())||''):m.participant_b
+    if(!houseA||!houseB)return
+    const a=getRow(houseA),b=getRow(houseB);a.played++;b.played++
+    if(m.winner===m.participant_a||m.winner===houseA){a.won++;a.points+=pointsPerWin;b.lost++}
+    else if(m.winner===m.participant_b||m.winner===houseB){b.won++;b.points+=pointsPerWin;a.lost++}
+    else{a.drawn++;b.drawn++;a.points+=drawPoints;b.points+=drawPoints}
+  })
+  return Object.values(rows).sort((a,b)=>b.points-a.points||b.won-a.won||b.drawn-a.drawn||a.team.localeCompare(b.team))
+}
+function PerformanceLeaderboard({rows}:{rows:Performance[]}) {
+  const groups = rows.reduce<Record<string,Performance[]>>((acc,row)=>{(acc[row.category_name]??=[]).push(row);return acc},{})
+  return Object.keys(groups).length?<div className="performance-groups">{Object.entries(groups).map(([category,items])=><div className="performance-group" key={category}><div className="performance-category">{category}</div><div className="performance-table"><div className="performance-head"><span>Rank</span><span>Participant</span><span>House</span><span>Performance</span></div>{items.map((p,i)=><div className="performance-row" key={p.id}><b>{String(p.rank||i+1)}</b><span>{p.participant_name}</span><span>{p.house_name||'—'}</span><strong>{p.performance_value} {p.performance_unit}</strong></div>)}</div></div>)}</div>:<div className="inline-empty">Official timings and performance rankings will appear here after the event team submits and publishes verified results.</div>
+}
+
+function PointsTable({rows,competitionMode='OPEN'}:{rows:ReturnType<typeof buildStandings>;competitionMode?:'INTER_HOUSE'|'OPEN'}) { return rows.length?<div className="points-table-wrap"><table className="points-table"><thead><tr><th>Position</th><th>{competitionMode==='INTER_HOUSE'?'House':'Team / participant'}</th><th>Played</th><th>Won</th><th>Drawn</th><th>Lost</th><th>Points</th></tr></thead><tbody>{rows.map((r,i)=><tr key={r.team}><td>{String(i+1)}</td><td><b>{r.team}</b></td><td>{r.played}</td><td>{r.won}</td><td>{r.drawn}</td><td>{r.lost}</td><td><b>{r.points}</b></td></tr>)}</tbody></table><p className="table-footnote">Standings are calculated from published match results and the event's scoring configuration.</p></div>:<div className="inline-empty">The points table will populate after official results are published.</div> }
+
+function AdminLogin() {
+  const navigate=useNavigate();const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [error,setError]=useState('');const [busy,setBusy]=useState(false)
+  useEffect(()=>{if(getToken())navigate('/manage',{replace:true})},[navigate])
+  async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{const res=await post<{access_token:string}>('/auth/login',{email,password});setToken(res.access_token);navigate('/manage')}catch(err){setError((err as Error).message)}finally{setBusy(false)}}
+  return <div className="login-shell">
+    <div className="login-art">
+      <Link to="/" className="brand"><span className="brand-mark">P</span><span>PARADOX <b>SPORTS</b></span></Link>
+      <div className="login-art-copy"><div className="eyebrow dark-eyebrow">Sports Department · Paradox 2027</div><h1>Management portal</h1><p>For authorised department and event team members.</p></div>
+    </div>
+    <div className="login-panel"><Link to="/" className="back-link"><ArrowLeft size={15}/> Back to public portal</Link><div className="login-form-wrap"><div className="eyebrow dark-eyebrow">Team access</div><h2>Sign in</h2><p>Use the account provided by Sports Core.</p><form onSubmit={submit} className="form-stack"><label>Email address<input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com"/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password"/></label>{error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}<button type="submit" className="button button-dark full-button" disabled={busy}>{busy?'Signing in...':'Sign in'} <ArrowRight size={16}/></button></form><div className="login-note">Participants can view all published information without signing in.</div></div></div>
+  </div>
+}
+
+function AdminDashboard() {
+  const navigate=useNavigate();const [user,setUser]=useState<User|null>(null);const [overview,setOverview]=useState<Overview|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [tab,setTab]=useState('overview');const [eventId,setEventId]=useState<number|null>(null);const [mobileNav,setMobileNav]=useState(false)
+  useEffect(()=>{if(!getToken()){navigate('/admin',{replace:true});return}Promise.all([get<User>('/auth/me'),get<Overview>('/admin/overview')]).then(([u,o])=>{setUser(u);setOverview(o);setEventId(o.events[0]?.id??null)}).catch(e=>{setError(e.message);setToken(null);navigate('/admin',{replace:true})}).finally(()=>setLoading(false))},[navigate])
+  const selected=overview?.events.find(e=>e.id===eventId)||null
+  const isRoot=user?.department_role==='CORE'||user?.department_role==='DEPUTY_CORE'
+  const assignmentPermissions=new Set(user?.assignments.filter(a=>a.event_id===eventId).flatMap(a=>a.permissions)||[])
+  const hasPermission=(permission:string)=>!!isRoot||assignmentPermissions.has(permission)
+  const eventPermissions={edit_content:hasPermission('edit_content'),manage_sections:hasPermission('manage_sections'),manage_fixtures:hasPermission('manage_fixtures'),submit_results:hasPermission('submit_results'),approve_results:hasPermission('approve_results'),publish:hasPermission('publish'),manage_announcements:hasPermission('manage_announcements'),manage_event_team:hasPermission('manage_event_team')}
+  const canOpenPage=eventPermissions.edit_content||eventPermissions.manage_sections
+  const canOpenFixtures=eventPermissions.manage_fixtures||eventPermissions.submit_results||eventPermissions.approve_results||eventPermissions.publish
+  const canOpenAnnouncements=eventPermissions.manage_announcements||eventPermissions.publish
+  const nav=[{id:'overview',label:'Overview',icon:LayoutDashboard},{id:'page',label:'Event page',icon:SlidersHorizontal,needsEvent:true,show:canOpenPage},{id:'fixtures',label:'Fixtures & results',icon:CalendarDays,needsEvent:true,show:canOpenFixtures},{id:'announcements',label:'Announcements',icon:Bell,needsEvent:true,show:canOpenAnnouncements},{id:'team',label:'Event team',icon:Users,needsEvent:true,show:eventPermissions.manage_event_team},{id:'users',label:'Accounts & roles',icon:Shield,show:isRoot},{id:'security',label:'Account security',icon:Shield},{id:'audit',label:'Activity log',icon:Activity}].filter(n=>n.show!==false)
+  if(loading)return <div className="admin-loading"><span className="loader"/> Opening management portal...</div>
+  if(error||!user||!overview)return null
+  function logout(){setToken(null);navigate('/')}
+  return <div className="admin-shell"><aside className={`admin-sidebar ${mobileNav?'sidebar-open':''}`}><div className="admin-brand"><Link to="/" className="brand"><span className="brand-mark">P</span><span>PARADOX <b>SPORTS</b></span></Link><span className="admin-tag">Management</span></div><div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('')}</div><div><b>{user.name}</b><span>{(user.department_role||user.assignments[0]?.event_role||'Team member').replaceAll('_',' ').toLowerCase()}</span></div><span className="online-indicator"/></div><div className="side-group-label">Workspace</div><nav className="admin-nav">{nav.map(n=><button type="button" key={n.id} onClick={()=>{setTab(n.id);setMobileNav(false)}} className={tab===n.id?'active':''}><n.icon size={17}/>{n.label}{n.needsEvent&&<span className="nav-dot"/>}</button>)}</nav><div className="sidebar-bottom"><div className="sidebar-season"><span>Season</span><b>Paradox '27</b><small>Sports Department</small></div><button type="button" onClick={logout} className="logout-button"><LogOut size={16}/> Sign out</button><Link to="/" className="public-view-link"><ArrowUpRight size={14}/> View public portal</Link></div></aside>{mobileNav&&<button type="button" className="admin-nav-backdrop" aria-label="Close navigation" onClick={()=>setMobileNav(false)}/>}<div className="admin-main"><header className="admin-topbar"><button type="button" className="mobile-menu admin-mobile-menu" aria-label={mobileNav?'Close navigation':'Open navigation'} aria-expanded={mobileNav} onClick={()=>setMobileNav(!mobileNav)}>{mobileNav?<X size={19}/>:<Menu size={19}/>}</button><div className="breadcrumb">Sports Department <ChevronRight size={13}/> <b>{nav.find(n=>n.id===tab)?.label}</b></div><div className="topbar-right"><span className="admin-status"><span className="live-dot"/> System status: operational</span><div className="topbar-avatar">{user.name[0]}</div></div></header><div className="admin-content">
+    {tab==='overview'&&<AdminOverview overview={overview} user={user} isRoot={!!isRoot} onCreated={e=>{setOverview({...overview,events:[...overview.events,e],event_count:overview.event_count+1});setEventId(e.id);setTab('page')}} onOpenEvent={id=>{setEventId(id);setTab('fixtures')}}/>}
+    {tab!=='overview'&&<div className="admin-page-heading"><div><div className="eyebrow dark-eyebrow">Sports Department · Paradox 2027</div><h1>{nav.find(n=>n.id===tab)?.label}</h1><p>Manage tournament information and keep the public portal up to date.</p></div>{nav.some(n=>n.id===tab&&n.needsEvent)&&<select className="event-select" value={eventId??''} onChange={e=>setEventId(Number(e.target.value))}>{overview.events.map(ev=><option key={ev.id} value={ev.id}>{ev.name}</option>)}</select>}</div>}
+    {tab==='page'&&selected&&<EventPageManager event={selected} permissions={eventPermissions} onUpdated={e=>setOverview({...overview,events:overview.events.map(x=>x.id===e.id?e:x)})}/>}
+    {tab==='fixtures'&&selected&&<FixturesManager event={selected} permissions={eventPermissions}/>}
+    {tab==='announcements'&&selected&&<AnnouncementsManager event={selected} permissions={eventPermissions}/>} 
+    {tab==='team'&&selected&&<TeamManager event={selected} isRoot={!!isRoot}/>} 
+    {tab==='users'&&isRoot&&<UsersManager/>}
+    {tab==='security'&&<SecurityManager/>}
+    {tab==='audit'&&<AuditManager/>}
+    {!selected&&['page','fixtures','announcements','team'].includes(tab)&&<div className="empty-state">No events have been assigned to this account yet.</div>}
+  </div></div><nav className="admin-bottom-nav" aria-label="Management navigation">{nav.filter(n=>['overview','page','fixtures','announcements'].includes(n.id)).slice(0,4).map(n=><button key={n.id} type="button" className={tab===n.id?'active':''} onClick={()=>setTab(n.id)}><n.icon size={19}/><span>{n.id==='overview'?'Home':n.id==='page'?'Page':n.id==='fixtures'?'Matches':'Updates'}</span></button>)}<button type="button" className={mobileNav?'active':''} onClick={()=>setMobileNav(v=>!v)}><Menu size={19}/><span>More</span></button></nav></div>
+}
+function AdminOverview({overview,user,isRoot,onCreated,onOpenEvent}:{overview:Overview;user:User;isRoot:boolean;onCreated:(event:Event)=>void;onOpenEvent:(id:number)=>void}) {
+  const [showCreate,setShowCreate]=useState(false);const [form,setForm]=useState({name:'',sport_type:'',category:'PHYSICAL_SPORT',competition_mode:'OPEN',tagline:'',description:''});const [error,setError]=useState('');const [busy,setBusy]=useState(false)
+  async function createEvent(e:FormEvent){e.preventDefault();setBusy(true);setError('');const modules=form.category==='ATHLETICS'?['OVERVIEW','CATEGORIES','SCHEDULE','LEADERBOARD','RESULTS','ANNOUNCEMENTS','RULES']:form.category==='CHESS'?['OVERVIEW','PAIRINGS','STANDINGS','RESULTS','ANNOUNCEMENTS','RULES']:['OVERVIEW','SCHEDULE','RESULTS','ANNOUNCEMENTS','RULES'];if(form.competition_mode==='INTER_HOUSE'&&form.category!=='ATHLETICS')modules.splice(3,0,'POINTS_TABLE');try{const created=await post<Event>('/admin/events',{...form,published:false,page_config:{modules},scoring_config:form.category==='CHESS'?{points_per_win:1,points_per_draw:0.5}:{points_per_win:3,points_per_draw:1}});onCreated(created);setShowCreate(false);setForm({name:'',sport_type:'',category:'PHYSICAL_SPORT',competition_mode:'OPEN',tagline:'',description:''})}catch(err){setError((err as Error).message)}finally{setBusy(false)}}
+  return <><div className="welcome-line"><div><div className="eyebrow dark-eyebrow">Sports Department · Paradox 2027</div><h1>Department overview</h1><p>Summary of your assigned events and current activity.</p></div><div className="welcome-actions">{isRoot&&<button type="button" className="button button-dark" onClick={()=>setShowCreate(true)}><Plus size={15}/> Create event</button>}<div className="overview-mark">P<span>27</span></div></div></div><div className="metric-grid"><Metric icon={Trophy} label="Assigned events" value={overview.event_count}/><Metric icon={CalendarDays} label="Upcoming fixtures" value={overview.upcoming_matches}/><Metric icon={Clock3} label="Pending results" value={overview.pending_results} alert={overview.pending_results>0}/><Metric icon={Bell} label="Published notices" value={overview.published_announcements}/></div><div className="dashboard-grid"><section className="dashboard-card events-dashboard"><div className="card-heading"><div><span className="eyebrow dark-eyebrow">Your workspace</span><h2>Assigned events</h2></div><span className="small-count">{overview.events.length} events</span></div><div className="assigned-event-list">{overview.events.map(e=><button type="button" key={e.id} className="assigned-event-row" onClick={()=>onOpenEvent(e.id)}><span className="assigned-event-name"><b>{e.name}</b><small>{categoryLabel[e.category]} · {e.sport_type}</small></span><span className={`published-tag ${e.published?'is-published':'is-draft'}`}>{e.published?'Published':'Draft'}</span><ArrowUpRight size={16}/></button>)}</div></section><section className="dashboard-card activity-dashboard"><div className="card-heading"><div><span className="eyebrow dark-eyebrow">Activity log</span><h2>Recent activity</h2></div><Activity size={18}/></div><div className="activity-list">{overview.recent_activity.length?overview.recent_activity.map(a=><div className="activity-item" key={a.id}><span className="activity-icon"><CheckCircle2 size={14}/></span><div><b>{a.action.replaceAll('_',' ').toLowerCase()}</b><small>{a.entity_type.toLowerCase()} #{a.entity_id??'—'} · {new Date(a.created_at).toLocaleString('en-IN')}</small></div></div>):<div className="inline-empty">Activity will appear here as your team works.</div>}</div></section></div>{showCreate&&<div className="modal-backdrop" onClick={()=>setShowCreate(false)}><form className="modal-card" onSubmit={createEvent} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" aria-label="Close dialog" onClick={()=>setShowCreate(false)}><X size={18}/></button><span className="eyebrow dark-eyebrow">New event</span><h2>Create event</h2><label>Event name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}><option value="PHYSICAL_SPORT">Physical sport</option><option value="ATHLETICS">Athletics</option><option value="CHESS">Chess</option></select></label><label>Sport / format<input required value={form.sport_type} onChange={e=>setForm({...form,sport_type:e.target.value})} placeholder="e.g. Table Tennis, 400m sprint"/></label><label>Competition format<select value={form.competition_mode} onChange={e=>setForm({...form,competition_mode:e.target.value})}><option value="OPEN">Open competition</option><option value="INTER_HOUSE">Inter-house</option></select></label><p className="helper-copy span-2">Choose Inter-house if fixtures are between the 12 official houses. Choose Open competition for individual, club, team or category-based entries without house-versus-house fixtures.</p><label>Tagline<input value={form.tagline} onChange={e=>setForm({...form,tagline:e.target.value})}/></label><label>Short description<textarea rows={3} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><div className="callout-note">The new event is created as a draft. Assign an Event Head and configure the public page before publishing.</div>{error&&<div className="form-error">{error}</div>}<button type="submit" className="button button-dark full-button" disabled={busy}>Create event <ArrowRight size={15}/></button></form></div>}</>
+}
+function Metric({icon:Icon,label,value,alert=false}:{icon:any;label:string;value:number;alert?:boolean}) {return <div className={`metric-card ${alert?'metric-alert':''}`}><div className="metric-top"><span>{label}</span><Icon size={17}/></div><b>{value}</b><small>{alert?'Needs attention':'Current total'}</small></div>}
+
+function EventPageManager({event,onUpdated,permissions}:{event:Event;onUpdated:(e:Event)=>void;permissions:{edit_content:boolean;manage_sections:boolean}}) {
+  const [form,setForm]=useState({name:event.name,competition_mode:event.competition_mode||'OPEN',tagline:event.tagline,description:event.description,banner_url:event.banner_url,accent:event.accent,published:event.published,modules:event.page_config?.modules||[] as string[],points_per_win:Number(event.scoring_config?.points_per_win??3),points_per_draw:Number(event.scoring_config?.points_per_draw??1)})
+  const [sections,setSections]=useState<Section[]>(event.sections||[]);const [newTitle,setNewTitle]=useState('');const [newContent,setNewContent]=useState('');const [newSectionType,setNewSectionType]=useState('RICH_TEXT');const [saving,setSaving]=useState(false);const [sectionSaving,setSectionSaving]=useState(false);const [message,setMessage]=useState('');const [error,setError]=useState('')
+  useEffect(()=>{setForm({name:event.name,competition_mode:event.competition_mode||'OPEN',tagline:event.tagline,description:event.description,banner_url:event.banner_url,accent:event.accent,published:event.published,modules:event.page_config?.modules||[],points_per_win:Number(event.scoring_config?.points_per_win??3),points_per_draw:Number(event.scoring_config?.points_per_draw??1)});setSections(event.sections||[])},[event.id])
+  function toggleModule(m:string){setForm(f=>({...f,modules:f.modules.includes(m)?f.modules.filter(x=>x!==m):[...f.modules,m]}))}
+  async function save(){setSaving(true);setError('');setMessage('');try{const updated=await patch<Event>(`/admin/events/${event.id}`,{name:form.name,competition_mode:form.competition_mode,tagline:form.tagline,description:form.description,banner_url:form.banner_url,accent:form.accent,published:form.published,page_config:{...event.page_config,modules:form.modules},scoring_config:{...event.scoring_config,points_per_win:form.points_per_win,points_per_draw:form.points_per_draw}});onUpdated(updated);setMessage('Event page settings saved.')}catch(e){setError((e as Error).message)}finally{setSaving(false)}}
+  async function addSection(e:FormEvent){e.preventDefault();setSectionSaving(true);setError('');try{const created=await post<Section>(`/admin/events/${event.id}/sections`,{title:newTitle,content:newContent,section_type:newSectionType,sort_order:sections.length+1,visible:true});setSections([...sections,created]);setNewTitle('');setNewContent('');setNewSectionType('RICH_TEXT');setMessage('Custom section added.')}catch(e){setError((e as Error).message)}finally{setSectionSaving(false)}}
+  async function deleteSection(id:number){if(!window.confirm('Delete this custom section? This cannot be undone.'))return;try{await del(`/admin/sections/${id}`);setSections(sections.filter(s=>s.id!==id))}catch(e){setError((e as Error).message)}}
+  return <div className="manager-grid">{permissions.edit_content&&<><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Page details</span><h2>Event details</h2></div><span className={`published-tag ${form.published?'is-published':'is-draft'}`}>{form.published?'Public':'Hidden'}</span></div><div className="form-grid"><label className="span-2">Event name<input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Competition format<select value={form.competition_mode} onChange={e=>{const mode=e.target.value as 'INTER_HOUSE'|'OPEN';setForm(f=>({...f,competition_mode:mode,modules:mode==='INTER_HOUSE'&&event.category!=='ATHLETICS'?[...new Set([...f.modules,'POINTS_TABLE'])]:mode==='OPEN'?f.modules.filter(m=>m!=='POINTS_TABLE'):f.modules}))}}><option value="OPEN">Open competition</option><option value="INTER_HOUSE">Inter-house</option></select></label><label className="span-2">Tagline<input value={form.tagline} onChange={e=>setForm({...form,tagline:e.target.value})}/></label><label className="span-2">Description<textarea rows={4} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><label className="span-2">Banner image URL<input value={form.banner_url} onChange={e=>setForm({...form,banner_url:e.target.value})} placeholder="https://..."/></label><label>Accent colour<input type="color" value={form.accent} onChange={e=>setForm({...form,accent:e.target.value})}/></label><label className="toggle-label">Publish this event<input type="checkbox" checked={form.published} onChange={e=>setForm({...form,published:e.target.checked})}/><span className="toggle-ui"/></label>{(form.modules.includes('POINTS_TABLE')||form.modules.includes('STANDINGS'))&&<><label>Points per win<input type="number" min="0" step="0.5" value={form.points_per_win} onChange={e=>setForm({...form,points_per_win:Number(e.target.value)})}/></label><label>Points per draw<input type="number" min="0" step="0.5" value={form.points_per_draw} onChange={e=>setForm({...form,points_per_draw:Number(e.target.value)})}/></label></>}</div><div className="button-row"><button type="button" className="button button-dark" disabled={saving} onClick={save}>{saving?'Saving...':'Save page settings'} <Check size={15}/></button><Link className="button button-light" target="_blank" to={`/events/${event.slug}`}>Preview public page <ArrowUpRight size={15}/></Link></div></section><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Page sections</span><h2>Public page sections</h2></div></div><p className="helper-copy">Turn platform modules on or off to fit the format of your competition. Core data modules remain structured.</p><div className="module-picker">{allModules.map(m=><label key={m} className={`module-option ${form.modules.includes(m)?'selected':''}`}><input type="checkbox" checked={form.modules.includes(m)} onChange={()=>toggleModule(m)}/><span><b>{moduleNames[m]}</b><small>{m==='POINTS_TABLE'?'Calculated from published results':m==='LEADERBOARD'?'Performance-based event rankings':'Platform section'}</small></span><span className="module-check"><Check size={13}/></span></label>)}</div><div className="button-row"><button type="button" className="button button-dark" onClick={save} disabled={saving}>Save module layout <Check size={15}/></button></div></section></>}{permissions.manage_sections&&<section className="manager-card span-2"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Custom content</span><h2>Custom sections</h2></div></div><p className="helper-copy">Add event-specific information such as reporting instructions, tournament format, race route notes or category details.</p><div className="custom-section-list">{sections.map(s=><EditableSection key={s.id} section={s} onDelete={()=>deleteSection(s.id)} onSaved={updated=>setSections(sections.map(x=>x.id===updated.id?updated:x))}/>)}</div><form className="add-section-form" onSubmit={addSection}><label>Section title<input required value={newTitle} onChange={e=>setNewTitle(e.target.value)} placeholder="e.g. Reporting instructions"/></label><label>Section type<select value={newSectionType} onChange={e=>setNewSectionType(e.target.value)}><option value="RICH_TEXT">Text / instructions</option><option value="IMAGE">Image URL</option><option value="LINK">External link</option><option value="TABLE">Data table (JSON)</option></select></label><label className="section-content-input">Content<textarea required rows={3} value={newContent} onChange={e=>setNewContent(e.target.value)} placeholder={newSectionType==='IMAGE'?'Paste an image URL':newSectionType==='LINK'?'Paste the destination URL':newSectionType==='TABLE'?'JSON: {\"headers\":[...],\"rows\":[...]}':'Add the information participants need...'}/></label><button className="button button-light" type="submit" disabled={sectionSaving||!newTitle.trim()||!newContent.trim()}>{sectionSaving?'Adding section...':<><Plus size={15}/> Add custom section</>}</button></form></section>}{message&&<div className="success-message span-2"><CheckCircle2 size={15}/>{message}</div>}{error&&<div className="form-error span-2"><CircleAlert size={15}/>{error}</div>}</div>
+}
+
+function SectionContent({section}:{section:Section}) {
+  if(section.section_type==='IMAGE')return safeExternalUrl(section.content)?<img className="custom-section-image" src={safeExternalUrl(section.content)} alt={section.title} loading="lazy"/>:<div className="inline-empty">Add a valid https:// image URL to display this image.</div>;
+  if(section.section_type==='LINK')return safeExternalUrl(section.content)?<a className="custom-section-link" href={safeExternalUrl(section.content)} target="_blank" rel="noreferrer">Open {section.title} <ArrowUpRight size={15}/></a>:<div className="inline-empty">Add a valid https:// destination URL to display this link.</div>;
+  if(section.section_type==='TABLE'){
+    try{const data=JSON.parse(section.content) as {headers:string[];rows:(string|number)[][]};return <div className="points-table-wrap"><table className="points-table"><thead><tr>{data.headers.map((h,i)=><th key={i}>{h}</th>)}</tr></thead><tbody>{data.rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>}catch{return <div className="inline-empty">This table has not been configured correctly yet.</div>}
+  }
+  return <p className="lead-copy">{section.content}</p>
+}
+function EditableSection({section,onDelete,onSaved}:{section:Section;onDelete:()=>void;onSaved:(s:Section)=>void}) {
+  const [title,setTitle]=useState(section.title);const [content,setContent]=useState(section.content);const [sectionType,setSectionType]=useState(section.section_type);const [visible,setVisible]=useState(section.visible);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('')
+  async function save(){setBusy(true);try{const updated=await patch<Section>(`/admin/sections/${section.id}`,{title,content,section_type:sectionType,visible});onSaved(updated);setMessage('Saved')}catch(e){setMessage((e as Error).message)}finally{setBusy(false)}}
+  return <div className="custom-section-edit"><div className="custom-section-edit-fields"><label>Section title<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>Section type<select value={sectionType} onChange={e=>setSectionType(e.target.value)}><option value="RICH_TEXT">Text / instructions</option><option value="IMAGE">Image URL</option><option value="LINK">External link</option><option value="TABLE">Data table (JSON)</option></select></label><label className="section-editor-content">Content<textarea rows={3} value={content} onChange={e=>setContent(e.target.value)}/></label><label className="toggle-label">Visible on public page<input type="checkbox" checked={visible} onChange={e=>setVisible(e.target.checked)}/><span className="toggle-ui"/></label></div><div className="custom-section-edit-actions"><button type="button" className="mini-action" onClick={save} disabled={busy}>{busy?'Saving':'Save section'}</button><button type="button" className="icon-button danger" onClick={onDelete} aria-label="Delete section"><X size={15}/></button>{message&&<small>{message}</small>}</div></div>
+}
+
+function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fixtures:boolean;submit_results:boolean;approve_results:boolean;publish:boolean}}) {
+  const blankForm = () => ({title:'',round_name:'',category_name:'',participant_a:'',participant_b:'',participant_a_house:'',participant_b_house:'',venue:'',scheduled_at:'',status:'UPCOMING'})
+  const [matches,setMatches]=useState<Match[]>([])
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  const [showForm,setShowForm]=useState(false)
+  const [editingId,setEditingId]=useState<number|null>(null)
+  const [form,setForm]=useState(blankForm)
+  const [resultFor,setResultFor]=useState<Match|null>(null)
+  const [resultForm,setResultForm]=useState({score:'{}',result_summary:'',winner:''})
+  const [busy,setBusy]=useState(false)
+  const refresh=()=>get<Match[]>(`/admin/events/${event.id}/matches`).then(setMatches).catch(e=>setError(e.message)).finally(()=>setLoading(false))
+  useEffect(()=>{setLoading(true);refresh()},[event.id])
+
+  function closeFixtureForm(){setShowForm(false);setEditingId(null);setForm(blankForm())}
+  function startCreate(){setEditingId(null);setForm(blankForm());setError('');setShowForm(v=>!v)}
+  function startEdit(match:Match){
+    const localDate=match.scheduled_at?(()=>{const value=new Date(match.scheduled_at as string);return Number.isNaN(value.getTime())?'':new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16)})():''
+    setEditingId(match.id)
+    setForm({title:match.title,round_name:match.round_name||'',category_name:match.category_name||'',participant_a:match.participant_a,participant_b:match.participant_b||'',participant_a_house:match.participant_a_house||(event.competition_mode==='INTER_HOUSE'?HOUSE_NAMES.find(h=>h.toLowerCase()===match.participant_a.toLowerCase())||'':''),participant_b_house:match.participant_b_house||(event.competition_mode==='INTER_HOUSE'?HOUSE_NAMES.find(h=>h.toLowerCase()===match.participant_b.toLowerCase())||'':''),venue:match.venue||'',scheduled_at:localDate,status:match.status==='IN_PROGRESS'?'LIVE':match.status})
+    setError('');setShowForm(true)
+  }
+  async function saveFixture(e:FormEvent){
+    e.preventDefault();setBusy(true);setError('')
+    const payload={...form,scheduled_at:form.scheduled_at?new Date(form.scheduled_at).toISOString():null}
+    try{
+      if(editingId!==null) await patch(`/admin/matches/${editingId}`,payload)
+      else await post(`/admin/events/${event.id}/matches`,payload)
+      closeFixtureForm();await refresh()
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  async function submitResult(e:FormEvent){e.preventDefault();if(!resultFor)return;setBusy(true);setError('');try{await post(`/admin/matches/${resultFor.id}/submit-result`,{score:JSON.parse(resultForm.score),result_summary:resultForm.result_summary,winner:resultForm.winner});setResultFor(null);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function resultAction(id:number,action:string){setBusy(true);setError('');try{await post(`/admin/matches/${id}/${action}-result`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function updateMatchStatus(id:number,status:string){setBusy(true);setError('');try{await patch(`/admin/matches/${id}`,{status});await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function deleteMatch(id:number){if(!window.confirm('Delete this fixture? This cannot be undone.'))return;setBusy(true);setError('');try{await del(`/admin/matches/${id}`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+
+  return <div className="manager-card">
+    <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Fixtures · {event.name}</span><h2>Schedule and results</h2></div>{permissions.manage_fixtures&&<button type="button" className="button button-dark" onClick={startCreate}><Plus size={15}/> Add fixture</button>}</div>
+    <div className="fixture-summary"><span>{matches.length} fixtures</span><span>{matches.filter(m=>m.result_state==='SUBMITTED').length} results need review</span><span>{matches.filter(m=>m.result_state==='PUBLISHED').length} published</span></div>
+    {showForm&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={saveFixture}>
+      <h3>{editingId!==null?'Edit fixture':'New fixture'}</h3>
+      <div className="form-grid">
+        <label>Match title<input required value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
+        <label>Round / stage<input value={form.round_name} onChange={e=>setForm({...form,round_name:e.target.value})} placeholder="League stage"/></label>
+        <label>{event.competition_mode==='INTER_HOUSE'?'Team / player A':'Team / participant A'}<input required value={form.participant_a} onChange={e=>setForm({...form,participant_a:e.target.value})} placeholder="Team, player or pair name"/></label>
+        <label>{event.competition_mode==='INTER_HOUSE'?'Team / player B':'Team / participant B'}<input required value={form.participant_b} onChange={e=>setForm({...form,participant_b:e.target.value})} placeholder="Team, player or pair name"/></label>
+        {(event.competition_mode==='INTER_HOUSE'||editingId!==null)&&<>
+          <label>Representing house · Side A<select required={event.competition_mode==='INTER_HOUSE'} value={form.participant_a_house} onChange={e=>setForm({...form,participant_a_house:e.target.value,participant_b_house:event.competition_mode==='INTER_HOUSE'&&form.participant_b_house===e.target.value?'':form.participant_b_house})}><option value="">{event.competition_mode==='INTER_HOUSE'?'Select house':'No house / optional'}</option>{HOUSE_NAMES.map(h=><option key={h} value={h}>{h}</option>)}</select></label>
+          <label>Representing house · Side B<select required={event.competition_mode==='INTER_HOUSE'} value={form.participant_b_house} onChange={e=>setForm({...form,participant_b_house:e.target.value})}><option value="">{event.competition_mode==='INTER_HOUSE'?'Select house':'No house / optional'}</option>{HOUSE_NAMES.filter(h=>event.competition_mode!=='INTER_HOUSE'||h!==form.participant_a_house).map(h=><option key={h} value={h}>{h}</option>)}</select></label>
+        </>}
+        <label>Venue<input value={form.venue} onChange={e=>setForm({...form,venue:e.target.value})}/></label>
+        <label>Date and time<input type="datetime-local" value={form.scheduled_at} onChange={e=>setForm({...form,scheduled_at:e.target.value})}/></label>
+        <label>Match status<select value={form.status} onChange={e=>setForm({...form,status:e.target.value})}><option value="UPCOMING">Upcoming</option><option value="LIVE">Live now</option><option value="IN_PROGRESS">In progress</option><option value="POSTPONED">Postponed</option><option value="CANCELLED">Cancelled</option></select></label>
+      </div>
+      {event.competition_mode==='INTER_HOUSE'&&<p className="helper-copy">Each side must represent a different official house. Participant names can be team names, player names or doubles pairs.</p>}
+      {event.competition_mode==='OPEN'&&editingId!==null&&<p className="helper-copy">House affiliation is optional for open events. You can add it here if the participant represents a house.</p>}
+      <div className="button-row"><button type="submit" className="button button-dark" disabled={busy}>{editingId!==null?'Save fixture changes':'Create fixture'} <Check size={15}/></button><button type="button" className="button button-light" onClick={closeFixtureForm}>Cancel</button></div>
+    </form>}
+    {loading?<div className="loading-block">Loading fixtures <span className="loader"/></div>:<div className="admin-fixture-list">{matches.map(m=>{
+      const locked=['SUBMITTED','APPROVED','PUBLISHED'].includes(m.result_state)
+      return <div className="admin-fixture" key={m.id}>
+        <div className="admin-fixture-main"><div className="admin-fixture-meta"><span>{m.round_name||m.category_name||'Fixture'}</span><span>{m.scheduled_at?new Date(m.scheduled_at).toLocaleString('en-IN'):'Time TBA'}</span></div><b>{m.participant_a} <i>vs</i> {m.participant_b||'—'}</b><small>{m.title} · {m.venue}</small>{(m.participant_a_house||m.participant_b_house)&&<small className="fixture-house-line">{m.participant_a_house||'—'} vs {m.participant_b_house||'—'}</small>}{m.result_summary&&<p>{m.result_summary} {m.winner&&`· Winner: ${m.winner}`}</p>}</div>
+        <div className="admin-fixture-actions"><span className={`status-chip ${m.status.toLowerCase()}`}>{m.status.replaceAll('_',' ').toLowerCase()}</span><span className={`status-chip ${m.result_state.toLowerCase()}`}>{m.result_state.replaceAll('_',' ').toLowerCase()}</span>
+          {permissions.manage_fixtures&&!locked&&<><label className="fixture-status-control"><span>Match status</span><select className="fixture-status-select" value={m.status} disabled={busy} onChange={e=>updateMatchStatus(m.id,e.target.value)}><option value="UPCOMING">Upcoming</option><option value="LIVE">Live now</option><option value="IN_PROGRESS">In progress</option><option value="POSTPONED">Postponed</option><option value="CANCELLED">Cancelled</option></select></label><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>startEdit(m)}>Edit fixture</button><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>deleteMatch(m.id)}>Delete fixture</button></>}
+          {m.result_state==='SUBMITTED'?permissions.approve_results?<><button type="button" className="mini-action" disabled={busy} onClick={()=>resultAction(m.id,'approve')}>Approve</button><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>resultAction(m.id,'reject')}>Reject</button></>:<small>Awaiting authorised review</small>:m.result_state==='APPROVED'?permissions.publish?<button type="button" className="mini-action" disabled={busy} onClick={()=>resultAction(m.id,'publish')}>Publish</button>:<small>Awaiting publication</small>:permissions.submit_results?<button type="button" className="mini-action subtle" onClick={()=>{setResultFor(m);setResultForm({score:JSON.stringify(m.score||{},null,2),result_summary:m.result_summary||'',winner:m.winner||''})}}>Enter result</button>:null}
+        </div>
+      </div>
+    })}{!matches.length&&<div className="inline-empty">No fixtures added yet. Create the first fixture for this event.</div>}</div>}
+    {event.category==='ATHLETICS'&&<AthleticsResultsManager event={event} permissions={permissions}/>}
+    {resultFor&&<div className="modal-backdrop" onClick={()=>setResultFor(null)}><form className="modal-card" onSubmit={submitResult} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" aria-label="Close result dialog" onClick={()=>setResultFor(null)}><X size={18}/></button><span className="eyebrow dark-eyebrow">Result entry</span><h2>Submit result</h2><p>{resultFor.participant_a} {resultFor.participant_a_house?`(${resultFor.participant_a_house})`:''} vs {resultFor.participant_b} {resultFor.participant_b_house?`(${resultFor.participant_b_house})`:''}</p><label>Score data (JSON)<textarea rows={4} value={resultForm.score} onChange={e=>setResultForm({...resultForm,score:e.target.value})} placeholder={event.sport_type.toLowerCase().includes('cricket')?'{"side_a":"120/4 (15 overs)","side_b":"98/10 (14.2 overs)"}':event.sport_type.toLowerCase().includes('football')?'{"side_a":2,"side_b":1}':event.sport_type.toLowerCase().includes('basketball')?'{"q1":"18-14","q2":"20-19","q3":"16-18","q4":"22-17"}':'{"game_1":"21-18","game_2":"18-21","game_3":"21-16"}'}/></label><label>Result summary<input required value={resultForm.result_summary} onChange={e=>setResultForm({...resultForm,result_summary:e.target.value})} placeholder="Enter the official result summary"/></label>{event.competition_mode==='INTER_HOUSE'?<label>Winner / result<select value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}><option value="">Draw / No winner</option><option value={resultFor.participant_a}>{resultFor.participant_a} · {resultFor.participant_a_house}</option><option value={resultFor.participant_b}>{resultFor.participant_b} · {resultFor.participant_b_house}</option></select></label>:<label>Winner / leading participant<input value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}/></label>}<div className="callout-note">Submitting sends this result for verification. It will not appear publicly until approved and published.</div><button type="submit" className="button button-dark full-button" disabled={busy}>Submit for verification <ArrowRight size={15}/></button></form></div>}
+    {error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}
+  </div>
+}
+
+function AthleticsResultsManager({event,permissions}:{event:Event;permissions:{submit_results:boolean;approve_results:boolean;publish:boolean}}) {
+  const [rows,setRows]=useState<Performance[]>([]);const [form,setForm]=useState({category_name:'',participant_name:'',house_name:'',performance_label:'Finish time',performance_value:'',performance_unit:'seconds',direction:'ASC',note:''});const [error,setError]=useState('');const [busy,setBusy]=useState(false)
+  const refresh=()=>get<Performance[]>(`/admin/events/${event.id}/performances`).then(setRows).catch(e=>setError(e.message))
+  useEffect(()=>{refresh()},[event.id])
+  async function submit(e:FormEvent){e.preventDefault();setBusy(true);try{await post(`/admin/events/${event.id}/performances`,{...form,performance_value:Number(form.performance_value)});setForm({...form,participant_name:'',house_name:'',performance_value:'',note:''});await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function action(id:number,name:string){setBusy(true);try{await post(`/admin/performances/${id}/${name}`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <section className="manager-card athletics-manager"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Athletics · performance entry</span><h2>Timing and rankings</h2></div><span className="small-count">{rows.length} entries</span></div><p className="helper-copy">Enter individual race times, distances or other measurable performances. Choose ASC for time-based events (lower is better) and DESC for distance/height events (higher is better).</p>{permissions.submit_results&&<form className="performance-entry-form" onSubmit={submit}><label>Category<input required value={form.category_name} onChange={e=>setForm({...form,category_name:e.target.value})} placeholder="3 KM / Men's High Jump"/></label><label>Participant<input required value={form.participant_name} onChange={e=>setForm({...form,participant_name:e.target.value})}/></label><label>House affiliation {event.competition_mode==='INTER_HOUSE'?'(required)':'(optional)'}<select required={event.competition_mode==='INTER_HOUSE'} value={form.house_name} onChange={e=>setForm({...form,house_name:e.target.value})}><option value="">{event.competition_mode==='INTER_HOUSE'?'Select house':'No house / open entry'}</option>{HOUSE_NAMES.map(h=><option key={h} value={h}>{h}</option>)}</select></label><label>Result label<input value={form.performance_label} onChange={e=>setForm({...form,performance_label:e.target.value})}/></label><label>Value<input required type="number" step="any" value={form.performance_value} onChange={e=>setForm({...form,performance_value:e.target.value})}/></label><label>Unit<input value={form.performance_unit} onChange={e=>setForm({...form,performance_unit:e.target.value})} placeholder="seconds / metres"/></label><label>Ranking direction<select value={form.direction} onChange={e=>setForm({...form,direction:e.target.value})}><option value="ASC">Lower is better</option><option value="DESC">Higher is better</option></select></label><label>Note (optional)<input value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></label><button type="submit" className="button button-dark" disabled={busy}>{busy?'Submitting...':'Submit performance'} <Plus size={15}/></button></form>}<div className="performance-admin-list">{rows.map(p=><div className="performance-admin-row" key={p.id}><div><b>{p.participant_name}</b><small>{p.category_name} · {p.house_name||'No house'} · {p.performance_value} {p.performance_unit}</small></div><span className={`status-chip ${p.result_state.toLowerCase()}`}>{p.result_state.replaceAll('_',' ').toLowerCase()}</span><div className="performance-actions">{p.result_state==='SUBMITTED'&&permissions.approve_results&&<><button type="button" className="mini-action" onClick={()=>action(p.id,'approve')} disabled={busy}>Approve</button><button type="button" className="mini-action subtle" onClick={()=>action(p.id,'reject')} disabled={busy}>Reject</button></>}{p.result_state==='APPROVED'&&permissions.publish&&<button type="button" className="mini-action" onClick={()=>action(p.id,'publish')} disabled={busy}>Publish</button>}</div></div>)}{!rows.length&&<div className="inline-empty">No performance entries yet.</div>}</div>{error&&<div className="form-error">{error}</div>}</section>
+}
+
+function AnnouncementsManager({event,permissions}:{event:Event;permissions:{manage_announcements:boolean;publish:boolean}}) {
+  const [items,setItems]=useState<Announcement[]>([]);const [form,setForm]=useState({title:'',body:'',priority:'NORMAL'});const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false)
+  const refresh=()=>get<Announcement[]>(`/admin/events/${event.id}/announcements`).then(setItems).catch(e=>setError(e.message))
+  useEffect(()=>{refresh()},[event.id])
+  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setMessage('');try{await post(`/admin/events/${event.id}/announcements`,{...form,published:false});setForm({title:'',body:'',priority:'NORMAL'});setMessage('Announcement saved as a draft.') ;await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function publish(id:number){setBusy(true);setError('');setMessage('');try{await patch(`/admin/announcements/${id}/publish`,{});setMessage('Announcement published.');await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <div className="manager-grid"><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Announcements · {event.name}</span><h2>New announcement</h2></div></div>{permissions.manage_announcements&&<form className="form-stack" onSubmit={create}><label>Announcement title<input required value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label><label>Message<textarea rows={5} required value={form.body} onChange={e=>setForm({...form,body:e.target.value})}/></label><label>Priority<select value={form.priority} onChange={e=>setForm({...form,priority:e.target.value})}><option value="NORMAL">Normal</option><option value="IMPORTANT">Important</option><option value="URGENT">Urgent</option></select></label><div className="callout-note">New announcements are saved as drafts. Publish them when ready for participants.</div><button type="submit" className="button button-dark" disabled={busy}>{busy?'Saving announcement...':'Save announcement'} <Plus size={15}/></button></form>}{message&&<div className="success-message">{message}</div>}{error&&<div className="form-error">{error}</div>}</section><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Announcement history</span><h2>Announcements</h2></div><span className="small-count">{items.length} posts</span></div><div className="announcement-admin-list">{items.map(a=><article key={a.id}><div className="announcement-meta"><span className={`priority-pill ${a.priority.toLowerCase()}`}>{a.priority.toLowerCase()}</span><span>{new Date(a.created_at).toLocaleString('en-IN')}</span><span className={`published-tag ${a.published?'is-published':'is-draft'}`}>{a.published?'Published':'Draft'}</span></div><h3>{a.title}</h3><p>{a.body}</p>{!a.published&&permissions.publish&&<button type="button" className="mini-action" disabled={busy} onClick={()=>publish(a.id)}>Publish update <ArrowUpRight size={13}/></button>}</article>)}{!items.length&&<div className="inline-empty">No announcements for this event yet.</div>}</div></section></div>
+}
+
+function TeamManager({event,isRoot}:{event:Event;isRoot:boolean}) {
+  const [team,setTeam]=useState<any[]>([]);const [users,setUsers]=useState<User[]>([]);const [form,setForm]=useState({user_id:'',event_role:'EVENT_VOLUNTEER',permissions:rolePermissions.EVENT_VOLUNTEER});const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false)
+  const refresh=()=>get<any[]>(`/admin/events/${event.id}/team`).then(setTeam).catch(e=>setError(e.message))
+  useEffect(()=>{refresh();get<User[]>(`/admin/events/${event.id}/available-users`).then(setUsers).catch(()=>{})},[event.id,isRoot])
+  async function add(e:FormEvent){e.preventDefault();if(!form.user_id)return;setBusy(true);setError('');setMessage('');try{await post('/admin/assignments',{user_id:Number(form.user_id),event_id:event.id,event_role:form.event_role,...(isRoot?{permissions:form.permissions}:{})});setMessage('Team assignment added.');setForm({...form,user_id:''});await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function remove(id:number){if(!window.confirm('Remove this event assignment?'))return;setBusy(true);setError('');try{await del(`/admin/assignments/${id}`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <div className="manager-grid"><section className="manager-card span-2"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Event team · {event.name}</span><h2>Event team members</h2></div><span className="small-count">{team.length} assignments</span></div><div className="team-table"><div className="team-table-head"><span>Member</span><span>Department role</span><span>Event role</span><span>Access</span><span/></div>{team.map(m=><TeamAssignmentRow key={m.assignment_id} member={m} isRoot={isRoot} onRemove={()=>remove(m.assignment_id)} onUpdated={refresh} />)}{!team.length&&<div className="inline-empty">No members assigned yet.</div>}</div><div className="role-note"><Shield size={16}/><p>Core and Deputy Core control all department and event assignments. Event Head and Event Deputy Head can add or remove Event Volunteers for their event only. Access is enforced separately for every assigned event.</p></div></section><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Event access</span><h2>Assign a member</h2></div></div>{isRoot&&users.length===0?<p className="helper-copy">Create an account in Accounts & Roles first.</p>:<form className="form-stack" onSubmit={add}><label>Existing user<select required value={form.user_id} onChange={e=>setForm({...form,user_id:e.target.value})}><option value="">Select a user</option>{users.map(u=><option value={u.id} key={u.id}>{u.name} · {u.email}</option>)}</select></label><label>Assignment role<select value={form.event_role} onChange={e=>{const role=e.target.value;setForm({...form,event_role:role,permissions:rolePermissions[role]||['view']})}}>{isRoot?<><optgroup label="Department hierarchy"><option value="SUPER_COORDINATOR">Super Coordinator</option><option value="COORDINATOR">Coordinator</option><option value="VOLUNTEER">Volunteer</option></optgroup><optgroup label="Event team"><option value="EVENT_HEAD">Event Head</option><option value="EVENT_DEPUTY_HEAD">Event Deputy Head</option><option value="EVENT_VOLUNTEER">Event Volunteer</option></optgroup></>:<option value="EVENT_VOLUNTEER">Event Volunteer</option>}</select></label>{isRoot&&<div className="permission-grant"><div className="permission-title">Permissions</div><div className="permission-checks">{permissionOptions.map(p=><label key={p.id}><input type="checkbox" checked={form.permissions.includes(p.id)} disabled={p.id==='view'} onChange={e=>setForm({...form,permissions:e.target.checked?[...form.permissions,p.id]:form.permissions.filter(x=>x!==p.id)})}/>{p.label}</label>)}</div></div>}<button type="submit" className="button button-dark" disabled={busy||!form.user_id}>{busy?'Assigning...':'Assign to event'} <Plus size={15}/></button></form>}<p className="helper-copy">The selected designation must match the user's department role for department-level assignments. Core or Deputy Core provisions new accounts first.</p>{message&&<div className="success-message">{message}</div>}{error&&<div className="form-error">{error}</div>}</section></div>
+}
+
+function TeamAssignmentRow({member,isRoot,onRemove,onUpdated}:{member:any;isRoot:boolean;onRemove:()=>void;onUpdated:()=>void}) {
+  const [editing,setEditing]=useState(false);const [permissions,setPermissions]=useState<string[]>(member.permissions||[]);const [busy,setBusy]=useState(false);const [error,setError]=useState('')
+  useEffect(()=>setPermissions(member.permissions||[]),[member.assignment_id,member.permissions?.join(',')])
+  async function save(){setBusy(true);setError('');try{await patch(`/admin/assignments/${member.assignment_id}`,{permissions});setEditing(false);onUpdated()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  const canRemove=isRoot||member.event_role==='EVENT_VOLUNTEER'
+  return <><div className="team-table-row"><div><b>{member.name}</b><small>{member.email}</small></div><span>{(member.department_role||'Event team').replaceAll('_',' ').toLowerCase()}</span><span>{member.event_role.replaceAll('_',' ').toLowerCase()}</span><span className="team-permission">{member.permissions.length} permissions</span><div className="team-row-actions">{isRoot&&<button type="button" className="mini-action subtle" onClick={()=>setEditing(!editing)}>{editing?'Close':'Edit access'}</button>}{canRemove&&<button type="button" className="icon-button danger" onClick={onRemove} aria-label="Remove assignment"><X size={15}/></button>}</div></div>{editing&&isRoot&&<div className="permission-editor"><div className="permission-checks">{permissionOptions.map(p=><label key={p.id}><input type="checkbox" checked={permissions.includes(p.id)} disabled={p.id==='view'} onChange={e=>setPermissions(e.target.checked?[...permissions,p.id]:permissions.filter(x=>x!==p.id))}/>{p.label}</label>)}</div><div className="permission-editor-footer"><button type="button" className="mini-action" onClick={save} disabled={busy}>{busy?'Saving':'Save access'}</button>{error&&<small>{error}</small>}</div></div>}</>
+}
+
+function UsersManager() {
+  const [users,setUsers]=useState<User[]>([]);const [form,setForm]=useState({name:'',email:'',password:'',department_role:'COORDINATOR'});const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false)
+  const refresh=()=>get<User[]>('/admin/users').then(setUsers).catch(e=>setError(e.message))
+  useEffect(()=>{refresh()},[])
+  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setMessage('');try{await post('/admin/users',{...form,department_role:form.department_role||null});setForm({name:'',email:'',password:'',department_role:'COORDINATOR'});setMessage('Account created. Assign the user to one or more events from the relevant Event Team page.');await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <div className="manager-grid"><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Account management</span><h2>Create account</h2></div></div><form className="form-stack" onSubmit={create}><label>Full name<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label><label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></label><label>Temporary password<input type="password" autoComplete="new-password" required minLength={12} value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label><label>Department designation<select value={form.department_role} onChange={e=>setForm({...form,department_role:e.target.value})}><option value="">Event team only</option><option value="DEPUTY_CORE">Deputy Core</option><option value="SUPER_COORDINATOR">Super Coordinator</option><option value="COORDINATOR">Coordinator</option><option value="VOLUNTEER">Volunteer</option></select></label><button type="submit" className="button button-dark" disabled={busy}>{busy?'Creating account...':'Create account'} <Plus size={15}/></button></form>{message&&<div className="success-message">{message}</div>}{error&&<div className="form-error">{error}</div>}</section><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Accounts</span><h2>Team members</h2></div><span className="small-count">{users.length} accounts</span></div><div className="user-directory">{users.map(u=><div className="user-row" key={u.id}><div className="avatar small-avatar">{u.name.split(' ').map(s=>s[0]).slice(0,2).join('')}</div><div><b>{u.name}</b><small>{u.email}</small></div><span>{(u.department_role||'Event team').replaceAll('_',' ').toLowerCase()}</span></div>)}</div></section></div>
+}
+function SecurityManager() {
+  const [form,setForm]=useState({current_password:'',new_password:'',confirm_password:''});const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false)
+  async function change(e:FormEvent){e.preventDefault();setError('');setMessage('');if(form.new_password!==form.confirm_password){setError('The new passwords do not match.');return}setBusy(true);try{const result=await post<{message:string}>('/auth/change-password',{current_password:form.current_password,new_password:form.new_password});setMessage(result.message);setForm({current_password:'',new_password:'',confirm_password:''})}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <div className="manager-grid"><section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Account settings</span><h2>Account security</h2></div><Shield size={19}/></div><p className="helper-copy">Change the temporary password provided by the Sports Department. Use a unique password with at least 12 characters.</p><form className="form-stack" onSubmit={change}><label>Current password<input type="password" required value={form.current_password} onChange={e=>setForm({...form,current_password:e.target.value})}/></label><label>New password<input type="password" required minLength={12} value={form.new_password} onChange={e=>setForm({...form,new_password:e.target.value})}/></label><label>Confirm new password<input type="password" required minLength={12} value={form.confirm_password} onChange={e=>setForm({...form,confirm_password:e.target.value})}/></label>{error&&<div className="form-error">{error}</div>}{message&&<div className="success-message"><CheckCircle2 size={15}/>{message}</div>}<button type="submit" className="button button-dark" disabled={busy}>{busy?'Updating...':'Update password'} <Check size={15}/></button></form></section></div>
+}
+
+function AuditManager(){const [items,setItems]=useState<any[]>([]);const [error,setError]=useState('');useEffect(()=>{get<any[]>('/admin/audit').then(setItems).catch(e=>setError(e.message))},[]);return <section className="manager-card"><div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Accountability</span><h2>Activity log</h2></div><span className="small-count">{items.length} entries</span></div><div className="audit-list">{items.map(a=><div className="audit-row" key={a.id}><span className="audit-dot"/><div><b>{a.action.replaceAll('_',' ')}</b><small>{a.entity_type} #{a.entity_id??'—'} · Event #{a.event_id??'—'} · Actor #{a.actor_id??'system'}</small></div><time>{new Date(a.created_at).toLocaleString('en-IN')}</time></div>)}{!items.length&&!error&&<div className="inline-empty">No activity recorded yet.</div>}{error&&<div className="form-error">{error}</div>}</div></section>}
+function NotFound(){return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Page not found.</h1><Link to="/" className="button button-dark">Back home <ArrowRight size={15}/></Link></div><PublicBottomNav/></div>}
+
+export default App

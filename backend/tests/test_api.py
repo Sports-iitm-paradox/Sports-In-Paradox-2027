@@ -1,0 +1,433 @@
+import os
+if os.path.exists('test_sports_paradox.db'):
+    os.remove('test_sports_paradox.db')
+os.environ["DATABASE_URL"] = "sqlite:///./test_sports_paradox.db"
+os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough-for-tests"
+os.environ["SEED_DEMO"] = "true"
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+def token(email, password):
+    response = client.post('/api/auth/login', json={'email': email, 'password': password})
+    assert response.status_code == 200, response.text
+    return response.json()['access_token']
+
+def test_public_portal_does_not_require_login():
+    response = client.get('/api/public/events')
+    assert response.status_code == 200
+    assert len(response.json()) >= 8
+
+def test_public_event_has_fixtures_and_announcements():
+    response = client.get('/api/public/events/cricket')
+    assert response.status_code == 200
+    assert response.json()['name'] == 'Cricket'
+    assert 'matches' in response.json()
+    assert 'announcements' in response.json()
+
+
+def test_public_match_centre_feed_is_open_and_scoped_to_published_events():
+    response = client.get('/api/public/fixtures')
+    assert response.status_code == 200
+    rows = response.json()
+    assert len(rows) >= 2
+    assert all(row['event_name'] and row['event_slug'] and row['sport_type'] for row in rows)
+    # Public fixture feed must not expose unpublished or draft results.
+    assert all(row['result_state'] != 'SUBMITTED' for row in rows)
+
+def test_event_volunteer_is_scoped_to_assigned_event():
+    access = token('cricket.volunteer@sports.paradox', 'CricketVolunteer2027!')
+    headers = {'Authorization': f'Bearer {access}'}
+    cricket = client.get('/api/admin/events/1/matches', headers=headers)
+    assert cricket.status_code == 200
+    create = client.post('/api/admin/events/1/matches', headers=headers, json={'title':'x','participant_a':'A'})
+    assert create.status_code == 403
+    football = client.get('/api/admin/events/2/matches', headers=headers)
+    assert football.status_code == 403
+
+def test_result_workflow_requires_separate_review_and_publish():
+    volunteer = token('cricket.volunteer@sports.paradox', 'CricketVolunteer2027!')
+    head = token('cricket.head@sports.paradox', 'CricketHead2027!')
+    volunteer_headers = {'Authorization': f'Bearer {volunteer}'}
+    head_headers = {'Authorization': f'Bearer {head}'}
+    matches = client.get('/api/admin/events/1/matches', headers=volunteer_headers).json()
+    match_id = matches[0]['id']
+    submitted = client.post(f'/api/admin/matches/{match_id}/submit-result', headers=volunteer_headers,
+                             json={'score': {'sundarbans':'120/4','saranda':'98/10'}, 'result_summary':'Sundarbans won by 22 runs', 'winner':'Sundarbans'})
+    assert submitted.status_code == 200
+    assert submitted.json()['result_state'] == 'SUBMITTED'
+    public_match = next(m for m in client.get('/api/public/events/cricket').json()['matches'] if m['id'] == match_id)
+    assert public_match['score'] == {}
+    assert public_match['winner'] == ''
+    private_detail = client.get(f'/api/public/matches/{match_id}')
+    assert private_detail.status_code == 200
+    assert private_detail.json()['score'] == {}
+    # The original submitter cannot approve their own result.
+    cannot_self_approve = client.post(f'/api/admin/matches/{match_id}/approve-result', headers=volunteer_headers)
+    assert cannot_self_approve.status_code == 403
+    approved = client.post(f'/api/admin/matches/{match_id}/approve-result', headers=head_headers)
+    assert approved.status_code == 200
+    assert approved.json()['result_state'] == 'APPROVED'
+    published = client.post(f'/api/admin/matches/{match_id}/publish-result', headers=head_headers)
+    assert published.status_code == 200
+    public_detail = client.get(f'/api/public/matches/{match_id}')
+    assert public_detail.status_code == 200
+    assert public_detail.json()['score']['sundarbans'] == '120/4'
+    assert public_detail.json()['winner'] == 'Sundarbans'
+    assert published.json()['result_state'] == 'PUBLISHED'
+    public_match = next(m for m in client.get('/api/public/events/cricket').json()['matches'] if m['id'] == match_id)
+    assert public_match['winner'] == 'Sundarbans'
+    assert public_match['score']['sundarbans'] == '120/4'
+
+def test_admin_routes_require_login():
+    assert client.get('/api/admin/overview').status_code == 401
+
+def test_core_can_manage_events_and_users():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    assert client.get('/api/admin/overview', headers=headers).status_code == 200
+    assert client.get('/api/admin/users', headers=headers).status_code == 200
+
+def test_athletics_performance_workflow_and_public_ranking():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    first = client.post('/api/admin/events/7/performances', headers=headers, json={
+        'category_name':'3 KM', 'participant_name':'Runner B', 'house_name':'Wayanad',
+        'performance_label':'Finish time', 'performance_value': 810, 'performance_unit':'seconds', 'direction':'ASC'
+    })
+    second = client.post('/api/admin/events/7/performances', headers=headers, json={
+        'category_name':'3 KM', 'participant_name':'Runner A', 'house_name':'Namdapha',
+        'performance_label':'Finish time', 'performance_value': 790, 'performance_unit':'seconds', 'direction':'ASC'
+    })
+    assert first.status_code == 200 and second.status_code == 200
+    assert client.get('/api/public/events/kampus-run').json()['performances'] == []
+    assert client.post(f"/api/admin/performances/{first.json()['id']}/approve", headers=headers).status_code == 200
+    assert client.post(f"/api/admin/performances/{first.json()['id']}/publish", headers=headers).status_code == 200
+    assert client.post(f"/api/admin/performances/{second.json()['id']}/approve", headers=headers).status_code == 200
+    assert client.post(f"/api/admin/performances/{second.json()['id']}/publish", headers=headers).status_code == 200
+    public_rows = client.get('/api/public/events/kampus-run').json()['performances']
+    assert [r['participant_name'] for r in public_rows] == ['Runner A', 'Runner B']
+    assert [r['rank'] for r in public_rows] == [1, 2]
+
+def test_user_can_change_password_and_old_password_stops_working():
+    access = token('cricket.volunteer@sports.paradox', 'CricketVolunteer2027!')
+    headers = {'Authorization': f'Bearer {access}'}
+    changed = client.post('/api/auth/change-password', headers=headers, json={
+        'current_password':'CricketVolunteer2027!', 'new_password':'Another-Strong-Password-2027!'
+    })
+    assert changed.status_code == 200
+    assert client.post('/api/auth/login', json={'email':'cricket.volunteer@sports.paradox','password':'CricketVolunteer2027!'}).status_code == 401
+    assert client.post('/api/auth/login', json={'email':'cricket.volunteer@sports.paradox','password':'Another-Strong-Password-2027!'}).status_code == 200
+
+def test_non_root_dashboard_activity_is_limited_to_assigned_events():
+    from app.database import SessionLocal
+    from app import models
+    from app.main import log_action
+
+    db = SessionLocal()
+    try:
+        cricket_event = db.query(models.Event).filter_by(slug='cricket').one()
+        football_event = db.query(models.Event).filter_by(slug='football').one()
+        actor = db.query(models.User).filter_by(email='cricket.head@sports.paradox').one()
+        log_action(db, actor, 'CRICKET_TEST_ACTIVITY', 'TEST', 1, cricket_event.id)
+        log_action(db, actor, 'FOOTBALL_PRIVATE_ACTIVITY', 'TEST', 2, football_event.id)
+        db.commit()
+    finally:
+        db.close()
+
+    access = token('cricket.head@sports.paradox', 'CricketHead2027!')
+    response = client.get('/api/admin/overview', headers={'Authorization': f'Bearer {access}'})
+    assert response.status_code == 200
+    visible_event_ids = {event['id'] for event in response.json()['events']}
+    activity_event_ids = {entry['event_id'] for entry in response.json()['recent_activity']}
+    assert visible_event_ids == {1}
+    assert activity_event_ids <= visible_event_ids
+    assert all(entry['action'] != 'FOOTBALL_PRIVATE_ACTIVITY' for entry in response.json()['recent_activity'])
+
+def test_only_core_can_appoint_deputy_core():
+    deputy = token('deputy@sports.paradox', 'ParadoxDeputy2027!')
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    payload = {
+        'name': 'New Deputy Candidate',
+        'email': 'new-deputy-candidate@sports.paradox',
+        'password': 'A-Strong-Temporary-2027!',
+        'department_role': 'DEPUTY_CORE',
+    }
+    denied = client.post('/api/admin/users', headers={'Authorization': f'Bearer {deputy}'}, json=payload)
+    assert denied.status_code == 403
+    allowed = client.post('/api/admin/users', headers={'Authorization': f'Bearer {core}'}, json=payload)
+    assert allowed.status_code == 200
+    assert allowed.json()['department_role'] == 'DEPUTY_CORE'
+
+
+def test_event_head_cannot_appoint_another_event_head():
+    head = token('cricket.head@sports.paradox', 'CricketHead2027!')
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    created = client.post('/api/admin/users', headers={'Authorization': f'Bearer {core}'}, json={
+        'name': 'Additional Event Team Member',
+        'email': 'additional-event-member@sports.paradox',
+        'password': 'A-Strong-Temporary-2027!',
+        'department_role': None,
+    })
+    assert created.status_code == 200
+    response = client.post('/api/admin/assignments', headers={'Authorization': f'Bearer {head}'}, json={
+        'user_id': created.json()['id'], 'event_id': 1, 'event_role': 'EVENT_HEAD'
+    })
+    assert response.status_code == 403
+
+
+def test_event_team_can_mark_a_fixture_live_and_public_feed_reflects_it():
+    access = token('cricket.head@sports.paradox', 'CricketHead2027!')
+    headers = {'Authorization': f'Bearer {access}'}
+    fixtures = client.get('/api/admin/events/1/matches', headers=headers)
+    assert fixtures.status_code == 200
+    available = next(row for row in fixtures.json() if row['result_state'] != 'PUBLISHED')
+    match_id = available['id']
+
+    invalid = client.patch(f'/api/admin/matches/{match_id}', headers=headers, json={'status': 'SUSPENDED'})
+    assert invalid.status_code == 422
+
+    updated = client.patch(f'/api/admin/matches/{match_id}', headers=headers, json={'status': 'LIVE'})
+    assert updated.status_code == 200
+    assert updated.json()['status'] == 'LIVE'
+
+    public = client.get('/api/public/fixtures')
+    assert public.status_code == 200
+    public_match = next(row for row in public.json() if row['id'] == match_id)
+    assert public_match['status'] == 'LIVE'
+
+    reset = client.patch(f'/api/admin/matches/{match_id}', headers=headers, json={'status': 'UPCOMING'})
+    assert reset.status_code == 200
+
+    published_fixture = next(row for row in fixtures.json() if row['result_state'] == 'PUBLISHED')
+    locked = client.patch(f"/api/admin/matches/{published_fixture['id']}", headers=headers, json={'status': 'LIVE'})
+    assert locked.status_code == 409
+
+
+def test_public_match_detail_is_open_and_does_not_reveal_unpublished_scores():
+    response = client.get('/api/public/matches/2')
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['event_name'] == 'Cricket'
+    assert payload['participant_a']
+    assert payload['score'] == {}
+    assert payload['winner'] == ''
+
+    missing = client.get('/api/public/matches/99999')
+    assert missing.status_code == 404
+
+def test_public_houses_list_is_the_official_twelve():
+    response = client.get('/api/public/houses')
+    assert response.status_code == 200
+    assert [row['name'] for row in response.json()] == [
+        'Sundarbans', 'Saranda', 'Nilgiri', 'Nallamala', 'Pichavram', 'Bandipur',
+        'Wayanad', 'Namdapha', 'Gir', 'Kaziranga', 'Corbett', 'Kanha'
+    ]
+
+
+def test_inter_house_event_requires_two_distinct_official_houses():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    created = client.post('/api/admin/events', headers=headers, json={
+        'name': 'House Table Tennis', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Table Tennis',
+        'competition_mode': 'INTER_HOUSE', 'published': False,
+        'page_config': {'modules': ['OVERVIEW', 'SCHEDULE', 'RESULTS', 'POINTS_TABLE']},
+    })
+    assert created.status_code == 200, created.text
+    event = created.json()
+    assert event['competition_mode'] == 'INTER_HOUSE'
+    valid = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Opening match', 'participant_a': 'Player A', 'participant_b': 'Player B', 'participant_a_house': 'sundarbans', 'participant_b_house': 'SARANDA'
+    })
+    assert valid.status_code == 200, valid.text
+    assert valid.json()['participant_a'] == 'Player A'
+    assert valid.json()['participant_b'] == 'Player B'
+    assert valid.json()['participant_a_house'] == 'Sundarbans'
+    assert valid.json()['participant_b_house'] == 'Saranda'
+    same_house = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Invalid match', 'participant_a': 'Player C', 'participant_b': 'Player D', 'participant_a_house': 'Gir', 'participant_b_house': 'gir'
+    })
+    assert same_house.status_code == 422
+    unknown_house = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Invalid match', 'participant_a': 'Player E', 'participant_b': 'Player F', 'participant_a_house': 'House A', 'participant_b_house': 'Kanha'
+    })
+    assert unknown_house.status_code == 422
+    missing_house = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Missing affiliation', 'participant_a': 'Player G', 'participant_b': 'Player H'
+    })
+    assert missing_house.status_code == 422
+
+
+def test_open_event_keeps_free_form_team_names():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    created = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Open Invitational', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Demonstration',
+        'competition_mode': 'OPEN', 'published': False,
+    })
+    assert created.status_code == 200
+    event = created.json()
+    match = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Final', 'participant_a': 'Campus Select', 'participant_b': 'Guest Team'
+    })
+    assert match.status_code == 200
+    assert match.json()['participant_a'] == 'Campus Select'
+
+
+
+def test_inter_house_fixture_affiliations_can_be_updated_independently():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    event = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Inter-house Badminton', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Badminton',
+        'competition_mode': 'INTER_HOUSE', 'published': False,
+    }).json()
+    created = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Men singles', 'participant_a': 'Player One', 'participant_b': 'Player Two',
+        'participant_a_house': 'Sundarbans', 'participant_b_house': 'Saranda',
+    })
+    assert created.status_code == 200, created.text
+    match_id = created.json()['id']
+
+    updated = client.patch(f'/api/admin/matches/{match_id}', headers=headers, json={
+        'participant_a_house': 'bandipur', 'participant_b_house': 'KAZIRANGA',
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()['participant_a'] == 'Player One'
+    assert updated.json()['participant_b'] == 'Player Two'
+    assert updated.json()['participant_a_house'] == 'Bandipur'
+    assert updated.json()['participant_b_house'] == 'Kaziranga'
+
+    same_house = client.patch(f'/api/admin/matches/{match_id}', headers=headers, json={
+        'participant_b_house': 'BANDIPUR',
+    })
+    assert same_house.status_code == 422
+
+
+def test_inter_house_result_can_be_entered_by_house_and_publicly_shows_affiliation():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    event = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Inter-house Table Tennis', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Table Tennis',
+        'competition_mode': 'INTER_HOUSE', 'published': True,
+    }).json()
+    created = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Final', 'participant_a': 'Player A', 'participant_b': 'Player B',
+        'participant_a_house': 'Sundarbans', 'participant_b_house': 'Saranda',
+    })
+    assert created.status_code == 200, created.text
+    match_id = created.json()['id']
+
+    submitted = client.post(f'/api/admin/matches/{match_id}/submit-result', headers=headers, json={
+        'score': {'player_a': 21, 'player_b': 17}, 'result_summary': 'Player A won 21-17', 'winner': 'sundarbans',
+    })
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()['winner'] == 'Player A'
+    assert client.post(f'/api/admin/matches/{match_id}/approve-result', headers=headers).status_code == 200
+    assert client.post(f'/api/admin/matches/{match_id}/publish-result', headers=headers).status_code == 200
+
+    public = client.get(f'/api/public/matches/{match_id}')
+    assert public.status_code == 200
+    assert public.json()['participant_a_house'] == 'Sundarbans'
+    assert public.json()['participant_b_house'] == 'Saranda'
+    assert public.json()['winner'] == 'Player A'
+
+
+def test_inter_house_mode_cannot_be_enabled_until_existing_fixtures_have_house_affiliations():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    event = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Open Friendly', 'category': 'PHYSICAL_SPORT', 'sport_type': 'Football',
+        'competition_mode': 'OPEN', 'published': False,
+    }).json()
+    created = client.post(f"/api/admin/events/{event['id']}/matches", headers=headers, json={
+        'title': 'Friendly', 'participant_a': 'Campus XI', 'participant_b': 'Guest XI',
+    })
+    assert created.status_code == 200
+    rejected = client.patch(f"/api/admin/events/{event['id']}", headers=headers, json={'competition_mode': 'INTER_HOUSE'})
+    assert rejected.status_code == 409
+
+    fixture = client.patch(f"/api/admin/matches/{created.json()['id']}", headers=headers, json={
+        'participant_a_house': 'Nilgiri', 'participant_b_house': 'Nallamala',
+    })
+    assert fixture.status_code == 200
+    enabled = client.patch(f"/api/admin/events/{event['id']}", headers=headers, json={'competition_mode': 'INTER_HOUSE'})
+    assert enabled.status_code == 200, enabled.text
+
+
+
+def test_inter_house_athletics_requires_a_valid_house_affiliation():
+    core = token('core@sports.paradox', 'ParadoxCore2027!')
+    headers = {'Authorization': f'Bearer {core}'}
+    event = client.post('/api/admin/events', headers=headers, json={
+        'name': 'Inter-house Track', 'category': 'ATHLETICS', 'sport_type': 'Track and Field',
+        'competition_mode': 'INTER_HOUSE', 'published': False,
+    }).json()
+    payload = {
+        'category_name': '100m', 'participant_name': 'Runner One',
+        'performance_label': 'Finish time', 'performance_value': 12.5,
+        'performance_unit': 'seconds', 'direction': 'ASC',
+    }
+    missing = client.post(f"/api/admin/events/{event['id']}/performances", headers=headers, json=payload)
+    assert missing.status_code == 422
+    invalid = client.post(f"/api/admin/events/{event['id']}/performances", headers=headers, json={**payload, 'house_name': 'House A'})
+    assert invalid.status_code == 422
+    valid = client.post(f"/api/admin/events/{event['id']}/performances", headers=headers, json={**payload, 'house_name': 'pichavram'})
+    assert valid.status_code == 200, valid.text
+    assert valid.json()['house_name'] == 'Pichavram'
+
+
+
+def test_health_check_includes_live_database_probe():
+    response = client.get('/api/health')
+    assert response.status_code == 200
+    assert response.json() == {
+        'status': 'ok',
+        'database': 'ok',
+        'service': 'sports-at-paradox-2027',
+    }
+
+
+def test_postgres_urls_are_normalized_for_psycopg():
+    from app.database import normalize_database_url
+
+    assert normalize_database_url('postgres://user:pass@host/db') == 'postgresql+psycopg://user:pass@host/db'
+    assert normalize_database_url('postgresql://user:pass@host/db') == 'postgresql+psycopg://user:pass@host/db'
+    assert normalize_database_url('postgresql+psycopg://user:pass@host/db') == 'postgresql+psycopg://user:pass@host/db'
+
+
+def test_production_settings_reject_missing_or_unsafe_cors_origins():
+    import pytest
+    from app.config import Settings, validate_runtime_settings
+
+    base = {
+        'app_env': 'production',
+        'database_url': 'postgresql://user:pass@db.example.com/sports?sslmode=require',
+        'jwt_secret': 'a-unique-secret-with-more-than-thirty-two-characters',
+        'seed_demo': False,
+    }
+    with pytest.raises(RuntimeError, match='CORS_ORIGINS'):
+        validate_runtime_settings(Settings(**base, cors_origins=[]))
+    with pytest.raises(RuntimeError, match='exact HTTPS origins'):
+        validate_runtime_settings(Settings(**base, cors_origins=['http://sports.example.com']))
+    with pytest.raises(RuntimeError, match='wildcard origins'):
+        validate_runtime_settings(Settings(**base, cors_origins=['*']))
+
+
+def test_production_settings_require_postgres_and_disable_demo_seed():
+    import pytest
+    from app.config import Settings, validate_runtime_settings
+
+    safe = {
+        'app_env': 'production',
+        'jwt_secret': 'a-unique-secret-with-more-than-thirty-two-characters',
+        'cors_origins': ['https://sports.example.com'],
+        'seed_demo': False,
+    }
+    with pytest.raises(RuntimeError, match='PostgreSQL DATABASE_URL'):
+        validate_runtime_settings(Settings(**safe, database_url='sqlite:///./sports.db'))
+    with pytest.raises(RuntimeError, match='SEED_DEMO'):
+        validate_runtime_settings(Settings(**{**safe, 'seed_demo': True}, database_url='postgresql://user:pass@db/sports'))
+    validate_runtime_settings(Settings(**safe, database_url='postgresql://user:pass@db/sports'))
