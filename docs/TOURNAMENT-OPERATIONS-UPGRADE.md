@@ -48,3 +48,7 @@ The management sidebar includes a dedicated **House groups** workspace for Inter
 Fixture entry offers the saved group names. If a fixture's two houses belong to the same configured pool and no explicit group is selected, its group is inferred from the assignment. Published standings show all assigned houses, including houses with zero played matches. Fixtures between houses assigned to different pools remain in Overall unless an explicit group is selected.
 
 Event artwork is presented as a compact poster card at the top-right of the event heading instead of a full-width banner. Existing image URLs and supported Google Drive links continue to use the existing image URL conversion.
+
+## Event page content workflow
+
+Use the dedicated **Page content** admin workspace to manage participant-facing information. It supports rulebook links (including Google Drive share links) and custom content blocks for text/instructions, links, images and tables. Each block can be edited, hidden from the public page or deleted. The **Event page** workspace remains for event identity, poster, publishing state and module visibility.

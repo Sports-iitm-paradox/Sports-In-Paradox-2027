@@ -374,3 +374,38 @@ input[type="checkbox"], input[type="radio"] {
 .group-summary-row small{grid-column:1/-1;color:var(--muted);font-size:10px;line-height:1.5}
 @media(max-width:760px){.event-hero.has-event-poster{min-height:0;align-items:flex-start;padding:34px 20px;gap:16px}.event-hero.has-event-poster .event-hero-content{max-width:calc(100% - 116px)}.event-poster-card{width:108px;flex-basis:108px;border-radius:8px}.event-poster-card img{height:145px}.event-poster-card figcaption{font-size:9px;padding:7px}.event-hero.has-event-poster h1{font-size:clamp(32px,9vw,48px);overflow-wrap:anywhere}.group-create-row{grid-template-columns:1fr}.group-create-row .button{width:100%}.house-assignment-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-save-bar{align-items:stretch;flex-direction:column}.group-save-bar .button{width:100%}}
 
+
+
+/* Readability pass: high-contrast management surfaces */
+.house-group-card{background:#17191f!important;border:1px solid #3a3d46!important;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.house-group-title h3,.house-group-title .eyebrow,.house-group-title small{color:#f4f3ef!important}
+.house-group-title small{opacity:.78}
+.house-choice{background:#242730!important;border:1px solid #414550!important;min-height:48px!important;padding:11px 13px!important;opacity:1!important}
+.house-choice span{color:#f4f3ef!important;font-size:12px!important;font-weight:650!important}
+.house-choice small{color:#bfc2ca!important;font-size:10px!important}
+.house-choice input{accent-color:#e9b947!important;width:18px!important;height:18px!important}
+.house-choice.selected{background:#3b321d!important;border-color:#e6b849!important}
+.house-choice.selected span{color:#fff8e7!important}
+.house-choice.assigned-elsewhere{opacity:.62!important}
+.module-option{background:#20232b!important;border:1px solid #424650!important;min-height:94px!important;padding:18px!important;gap:14px!important;align-items:center!important}
+.module-option.selected{background:#302b1e!important;border-color:#d7ad48!important;box-shadow:inset 3px 0 0 #e7b849}
+.module-option b{color:#fff!important;font-size:14px!important;line-height:1.35!important;font-weight:750!important}
+.module-option small{color:#c1c4cd!important;font-size:11px!important;line-height:1.45!important}
+.module-option input{width:20px!important;height:20px!important;accent-color:#e7b849!important;flex:0 0 auto}
+.content-manager-layout{display:grid;grid-template-columns:1fr;gap:18px;max-width:1180px}
+.content-manager-layout .manager-card{background:#17191f!important;border:1px solid #343741!important;color:#f5f4ef!important}
+.content-manager-layout .manager-card h2,.content-manager-layout .manager-card h3{color:#f5f4ef!important}
+.content-manager-layout .helper-copy{color:#b8bbc4!important;line-height:1.55}
+.content-create-form{border-top:1px solid #3a3d46;margin-top:22px;padding-top:20px;display:grid;gap:16px}
+.content-create-form h3{margin:0;font-size:18px}
+.content-section-list{display:grid;gap:12px}
+.custom-section-edit{background:#20232b!important;border:1px solid #3c404a!important;border-radius:10px;padding:16px!important}
+.custom-section-edit label{color:#f1f1f3!important}
+.custom-section-edit-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.custom-section-edit-actions small{color:#a9d8a2}
+.event-hero.has-event-poster{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(190px,250px)!important;align-items:center!important;gap:clamp(28px,5vw,76px)!important;padding-right:clamp(24px,7vw,100px)!important}
+.event-hero.has-event-poster .event-hero-content{max-width:none!important;min-width:0}
+.event-poster-card{width:100%!important;max-width:250px!important;justify-self:end!important;flex:none!important}
+.event-poster-card img{height:clamp(220px,26vw,340px)!important;object-fit:contain!important;background:#0b0c0f}
+.event-hero.has-event-poster h1{max-width:850px;overflow-wrap:anywhere}
+@media(max-width:760px){.event-hero.has-event-poster{grid-template-columns:minmax(0,1fr) 108px!important;gap:14px!important;padding:30px 18px!important}.event-hero.has-event-poster .event-hero-content{max-width:none!important}.event-poster-card{width:108px!important;max-width:108px!important}.event-poster-card img{height:145px!important}.module-option{min-height:74px!important;padding:13px!important}.module-option b{font-size:13px!important}.house-assignment-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
