@@ -2,7 +2,7 @@
 :root {
   --control-radius: 11px;
   --control-height: 44px;
-  --control-ring: rgba(215, 255, 54, .22);
+  --control-ring: rgba(231, 184, 75, .22);
 }
 
 button, [role="button"], a.button, input, select, textarea {
@@ -124,7 +124,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 }
 input::placeholder, textarea::placeholder { color: #737b87 !important; opacity: 1; }
 input:focus, select:focus, textarea:focus {
-  border-color: rgba(215,255,54,.72) !important;
+  border-color: rgba(231,184,75,.72) !important;
   box-shadow: 0 0 0 3px var(--control-ring) !important;
   outline: none !important;
 }
@@ -162,7 +162,7 @@ input[type="checkbox"], input[type="radio"] {
   cursor: pointer;
 }
 .permission-checks label:has(input:checked) {
-  border-color: rgba(215,255,54,.35) !important;
+  border-color: rgba(231,184,75,.35) !important;
   background: var(--accent-soft) !important;
 }
 .permission-checks label:has(input:disabled) { cursor: default; }
@@ -176,13 +176,42 @@ input[type="checkbox"], input[type="radio"] {
   cursor: pointer;
 }
 .module-option.selected {
-  border-color: rgba(215,255,54,.46) !important;
+  border-color: rgba(231,184,75,.46) !important;
   background: var(--accent-soft) !important;
 }
 .module-option > span:nth-child(2) { gap: 4px !important; }
 .module-option b { color: var(--text) !important; font-size: 12px !important; }
 .module-option small { color: var(--muted) !important; font-size: 10px !important; line-height: 1.35; }
-.module-check { border-radius: 7px !important; width: 21px !important; height: 21px !important; }
+/* Public page module picker: one native checkbox per tile, aligned beside its text. */
+.manager-card label.module-option {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 12px !important;
+  min-height: 72px;
+  text-align: left !important;
+  color: var(--text) !important;
+}
+.manager-card label.module-option > input[type="checkbox"] {
+  display: block !important;
+  flex: 0 0 20px !important;
+  width: 20px !important;
+  min-width: 20px !important;
+  height: 20px !important;
+  min-height: 20px !important;
+  margin: 0 !important;
+}
+.manager-card label.module-option > span {
+  display: flex !important;
+  flex: 1 1 auto !important;
+  min-width: 0;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 4px !important;
+}
+.manager-card label.module-option b { line-height: 1.35; }
+.manager-card label.module-option small { line-height: 1.4; }
 
 /* Toggle switch must remain keyboard accessible (not display:none). */
 .toggle-label {
@@ -299,3 +328,9 @@ input[type="checkbox"], input[type="radio"] {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* Official Paradox identity and empty-launch state */
+.brand-logo { width:40px; height:40px; object-fit:contain; border-radius:50%; background:#050505; flex:0 0 auto; }
+.overview-mark img { width:100%; height:100%; object-fit:contain; display:block; }
+.public-empty-state { max-width:760px; margin:20px auto 36px; }
+@media (max-width:760px) { .brand-logo { width:34px; height:34px; } }

@@ -7,27 +7,16 @@ from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
-from sqlalchemy import select, desc, inspect, text
+from sqlalchemy import select, desc, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from .config import settings
-from .database import Base, engine, get_db, SessionLocal
+from .database import get_db
 from . import models
 from .security import hash_password, verify_password, create_access_token, decode_access_token
 
-Base.metadata.create_all(bind=engine)
-# Lightweight forward-compatible schema update for existing SQLite/PostgreSQL installs.
-# create_all creates new tables but does not add new columns to existing tables.
-event_columns = {column["name"] for column in inspect(engine).get_columns("events")}
-match_columns = {column["name"] for column in inspect(engine).get_columns("matches")}
-with engine.begin() as connection:
-    if "competition_mode" not in event_columns:
-        connection.execute(text("ALTER TABLE events ADD COLUMN competition_mode VARCHAR(20) NOT NULL DEFAULT 'OPEN'"))
-    if "participant_a_house" not in match_columns:
-        connection.execute(text("ALTER TABLE matches ADD COLUMN participant_a_house VARCHAR(120) NOT NULL DEFAULT ''"))
-    if "participant_b_house" not in match_columns:
-        connection.execute(text("ALTER TABLE matches ADD COLUMN participant_b_house VARCHAR(120) NOT NULL DEFAULT ''"))
+# Database schema is initialized explicitly with `python -m app.cli init-db` before deployment.
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
@@ -96,9 +85,9 @@ class EventIn(BaseModel):
     tagline: str = ""
     description: str = ""
     banner_url: str = ""
-    accent: str = "#d8f36a"
-    published: bool = True
-    status: str = "PUBLISHED"
+    accent: str = "#E7B84B"
+    published: bool = False
+    status: str = "DRAFT"
     page_config: dict[str, Any] = Field(default_factory=dict)
     scoring_config: dict[str, Any] = Field(default_factory=dict)
 
@@ -754,61 +743,3 @@ def health(db: Session = Depends(get_db)):
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="Database health check failed")
     return {"status": "ok", "database": "ok", "service": "sports-at-paradox-2027"}
-
-# ----- Demo seed -----
-def seed_demo_data():
-    db = SessionLocal()
-    try:
-        if db.scalar(select(models.User).limit(1)): return
-        core = models.User(name="Sports Core", email="core@sports.paradox", password_hash=hash_password("ParadoxCore2027!"), department_role="CORE")
-        deputy = models.User(name="Deputy Core", email="deputy@sports.paradox", password_hash=hash_password("ParadoxDeputy2027!"), department_role="DEPUTY_CORE")
-        sc = models.User(name="Super Coordinator", email="super@sports.paradox", password_hash=hash_password("ParadoxSuper2027!"), department_role="SUPER_COORDINATOR")
-        coordinator = models.User(name="Event Coordinator", email="coordinator@sports.paradox", password_hash=hash_password("ParadoxCoord2027!"), department_role="COORDINATOR")
-        volunteer = models.User(name="Department Volunteer", email="volunteer@sports.paradox", password_hash=hash_password("ParadoxVolunteer2027!"), department_role="VOLUNTEER")
-        event_head = models.User(name="Cricket Event Head", email="cricket.head@sports.paradox", password_hash=hash_password("CricketHead2027!"))
-        event_deputy = models.User(name="Cricket Event Deputy", email="cricket.deputy@sports.paradox", password_hash=hash_password("CricketDeputy2027!"))
-        event_volunteer = models.User(name="Cricket Event Volunteer", email="cricket.volunteer@sports.paradox", password_hash=hash_password("CricketVolunteer2027!"))
-        db.add_all([core, deputy, sc, coordinator, volunteer, event_head, event_deputy, event_volunteer]); db.flush()
-        event_defs = [
-            ("cricket", "Cricket", "PHYSICAL_SPORT", "Cricket", "House cricket championship", "A house-wise cricket competition with league fixtures and knockout rounds."),
-            ("football", "Football", "PHYSICAL_SPORT", "Football", "The beautiful game", "House-wise football fixtures, results and tournament updates."),
-            ("badminton", "Badminton", "PHYSICAL_SPORT", "Badminton", "Every rally counts", "Singles and doubles categories with draws and round-wise results."),
-            ("volleyball", "Volleyball", "PHYSICAL_SPORT", "Volleyball", "Play as one", "House-wise volleyball competition and set-wise results."),
-            ("basketball", "Basketball", "PHYSICAL_SPORT", "Basketball", "Own the court", "Fixtures, quarter scores and results."),
-            ("chess", "Chess", "CHESS", "Chess", "Think ahead", "Pairings, round-wise results and tournament standings."),
-            ("kampus-run", "Kampus Run", "ATHLETICS", "Road Running", "Run your race", "Race information, reporting instructions and official timings."),
-            ("athletics", "Athletics", "ATHLETICS", "Athletics", "Track and field", "Performance results and rankings across athletics events."),
-        ]
-        events = []
-        for slug, name, category, sport, tagline, description in event_defs:
-            cfg = {"modules": ["OVERVIEW", "SCHEDULE", "RESULTS", "ANNOUNCEMENTS", "RULES"], "layout": "standard"}
-            if slug in {"cricket", "football", "volleyball"}: cfg["modules"].insert(3, "POINTS_TABLE")
-            if slug == "badminton": cfg["modules"] = ["OVERVIEW", "CATEGORIES", "DRAWS", "SCHEDULE", "RESULTS", "ANNOUNCEMENTS", "RULES"]
-            if slug == "chess": cfg["modules"] = ["OVERVIEW", "PAIRINGS", "STANDINGS", "RESULTS", "ANNOUNCEMENTS", "RULES"]
-            if slug in {"kampus-run", "athletics"}: cfg["modules"] = ["OVERVIEW", "CATEGORIES", "ROUTE", "SCHEDULE", "LEADERBOARD", "RESULTS", "ANNOUNCEMENTS", "RULES"]
-            scoring = {"points_per_win": 1, "points_per_draw": 0.5} if category == "CHESS" else {"points_per_win": 3, "points_per_draw": 1}
-            ev = models.Event(slug=slug, name=name, category=category, sport_type=sport, tagline=tagline, description=description, competition_mode="INTER_HOUSE" if slug in {"cricket", "football", "volleyball"} else "OPEN",
-                              accent="#d8f36a", published=True, status="PUBLISHED", page_config=json.dumps(cfg), scoring_config=json.dumps(scoring))
-            events.append(ev)
-        db.add_all(events); db.flush()
-        cricket = next(e for e in events if e.slug == "cricket")
-        # Department assignments and the cricket event team demonstrate separate scopes.
-        assignment_rows = [
-            models.EventAssignment(user_id=sc.id, event_id=cricket.id, event_role="SUPER_COORDINATOR", permissions=json.dumps(DEFAULT_PERMISSIONS["SUPER_COORDINATOR"])),
-            models.EventAssignment(user_id=coordinator.id, event_id=cricket.id, event_role="COORDINATOR", permissions=json.dumps(DEFAULT_PERMISSIONS["COORDINATOR"])),
-            models.EventAssignment(user_id=volunteer.id, event_id=cricket.id, event_role="VOLUNTEER", permissions=json.dumps(DEFAULT_PERMISSIONS["VOLUNTEER"])),
-            models.EventAssignment(user_id=event_head.id, event_id=cricket.id, event_role="EVENT_HEAD", permissions=json.dumps(DEFAULT_PERMISSIONS["EVENT_HEAD"])),
-            models.EventAssignment(user_id=event_deputy.id, event_id=cricket.id, event_role="EVENT_DEPUTY_HEAD", permissions=json.dumps(DEFAULT_PERMISSIONS["EVENT_DEPUTY_HEAD"])),
-            models.EventAssignment(user_id=event_volunteer.id, event_id=cricket.id, event_role="EVENT_VOLUNTEER", permissions=json.dumps(DEFAULT_PERMISSIONS["EVENT_VOLUNTEER"])),
-        ]
-        db.add_all(assignment_rows)
-        db.add(models.Match(event_id=cricket.id, title="Opening Match", round_name="League Stage", participant_a="Sundarbans", participant_b="Saranda", participant_a_house="Sundarbans", participant_b_house="Saranda", venue="Main Cricket Ground", status="UPCOMING"))
-        db.add(models.Match(event_id=cricket.id, title="Second Match", round_name="League Stage", participant_a="Nilgiri", participant_b="Nallamala", participant_a_house="Nilgiri", participant_b_house="Nallamala", venue="Main Cricket Ground", status="UPCOMING"))
-        db.add(models.CustomSection(event_id=cricket.id, title="Tournament format", section_type="RICH_TEXT", content="The tournament format and playing conditions will be published by the event team.", sort_order=10, visible=True))
-        db.add(models.Announcement(event_id=cricket.id, title="Welcome to Cricket at Paradox", body="The official fixtures and event information will be published here.", priority="NORMAL", published=True, created_by=core.id))
-        db.commit()
-    finally:
-        db.close()
-
-if settings.seed_demo:
-    seed_demo_data()

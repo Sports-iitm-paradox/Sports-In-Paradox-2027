@@ -15,9 +15,9 @@ def _parse_origins(raw: str | None) -> list[str]:
     return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
 
-APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+APP_ENV = os.getenv("APP_ENV", "production" if os.getenv("VERCEL") else "development").strip().lower()
 _raw_seed_demo = os.getenv("SEED_DEMO")
-_seed_demo_default = "false" if APP_ENV == "production" else "true"
+_seed_demo_default = "false"
 
 
 class Settings(BaseModel):
@@ -29,7 +29,7 @@ class Settings(BaseModel):
     cors_origins: list[str] = _parse_origins(
         os.getenv("CORS_ORIGINS", "" if APP_ENV == "production" else "http://localhost:5173,http://127.0.0.1:5173")
     )
-    seed_demo: bool = (_raw_seed_demo or _seed_demo_default).strip().lower() == "true"
+    seed_demo: bool = (_raw_seed_demo or _seed_demo_default).strip().lower() == "true"  # Deprecated; demo seeding has been removed.
 
 
 settings = Settings()

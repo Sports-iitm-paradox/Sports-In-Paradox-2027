@@ -1,202 +1,290 @@
-# Go-live guide — Sports at Paradox 2027
+# Deployment guide: Vercel + Neon only
 
-This repository is prepared for a split deployment:
+This guide deploys Sports at Paradox 2027 without Render, Docker, Firebase, or a separate backend host.
 
-- **Frontend:** Vercel static Vite deployment (`frontend/`).
-- **API:** Render Docker web service (`backend/`, FastAPI/Uvicorn).
-- **Database:** Neon managed PostgreSQL in Singapore.
+## Architecture
 
-This keeps the public site on a CDN, runs the Python API as a persistent web service, and stores tournament data in PostgreSQL. The app's production configuration rejects SQLite, demo seeding, weak JWT secrets and wildcard/non-HTTPS CORS origins.
+Create one Neon PostgreSQL project and **two Vercel projects** from the same GitHub repository:
 
-> This guide prepares the repository for deployment. It does not deploy the project into your accounts. The API and website are only live after you connect the Git repository, create the hosting resources, set the environment variables and complete the smoke tests below.
-
-## Recommended launch stack and indicative cost
-
-For this existing React/Vite + FastAPI + SQLAlchemy application, use **Vercel + Render + Neon PostgreSQL**. It preserves the current code and requires the fewest changes.
-
-| Layer | Recommendation | Current published starting point |
+| Vercel project | Root Directory | Purpose |
 |---|---|---|
-| Frontend | Vercel Pro for an official organisation/event deployment | USD $20/month, plus any usage beyond the included credit and applicable taxes |
-| API | Render Docker web service, `1c-2g` (1 CPU / 2 GB) in Singapore | USD $25/month for the service compute |
-| Database | Neon Launch in Singapore, pooled endpoint | Usage-based: USD $0.106 per CU-hour and USD $0.35 per GB-month of storage, plus any applicable usage |
+| `sports-at-paradox-frontend` | `frontend` | React/Vite public portal and admin interface |
+| `sports-at-paradox-api` | `backend` | FastAPI API deployed as a Vercel Python Function |
 
-A practical starting budget is **about USD $45/month plus Neon usage, tax and any extra hosting workspace/usage charges**. Render's Pro workspace, if required for team collaboration, is separately listed at USD $25/month plus service compute. Prices can change; confirm the provider dashboard before purchase. These are not load-tested capacity guarantees.
+The backend is a FastAPI app exported as `app` from `backend/app/main.py`. Vercel detects FastAPI from `requirements.txt` and supports the `app/main.py` entrypoint. See the official [FastAPI on Vercel documentation](https://vercel.com/docs/frameworks/backend/fastapi).
 
-Vercel's free Hobby plan is for personal or non-commercial use. Since this is an official institutional event platform, obtain approval that Hobby is permitted or use Pro. The Render `1c-2g` service is a non-sleeping starting size. Neon Free is useful for rehearsal, but it is not a good event-day default because its compute suspends after five minutes of inactivity; Neon Launch lets you disable scale-to-zero during the competition window. Re-enable it after the event if you want to reduce idle compute costs.
+Use Neon PostgreSQL in Singapore (`aws-ap-southeast-1`) and set the Vercel backend Function region to Singapore (`sin1`) so the API runs close to its database. Vercel's region documentation recommends placing Functions close to the database; the region list maps `sin1` to Singapore. Neon recommends pooled connections for web/serverless applications and direct connections for schema migrations/administrative operations. References: [Vercel Functions and regions](https://vercel.com/docs/functions/configuring-functions/region), [Vercel regions](https://vercel.com/docs/regions), [Neon connection pooling](https://neon.com/docs/connect/connection-pooling), [Neon connection methods](https://neon.com/docs/connect/choose-connection).
 
-## 0. Before creating cloud resources
+## Before you start
 
-1. Extract the repository and open the project root (the folder containing `render.yaml`, `frontend/` and `backend/`).
-2. Keep the supplied `frontend/vercel.json`, `render.yaml`, `backend/Dockerfile` and `.github/workflows/ci.yml` in place.
-3. Do not commit `.env`, `.venv`, `node_modules`, SQLite databases, access tokens, database URLs or passwords.
-4. Do not use the development demo accounts or demo database in production.
-5. Decide the official production hostname before configuring CORS. For example, this might be the Vercel production domain or an approved Paradox/IIT domain.
+You need:
 
-## 1. Create the GitHub repository
+- A GitHub account/repository.
+- A Vercel account.
+- A Neon account.
+- Git installed on Windows.
+- Python 3.12 installed locally.
+- Node.js 22.12 or later and npm installed locally.
 
-Create a private GitHub repository for the source, for example `sports-at-paradox-2027`.
+Check local versions in PowerShell:
 
-From PowerShell, open the project root and run:
+```powershell
+py -3.12 --version
+node --version
+npm --version
+git --version
+```
+
+## 1. Put the repository on GitHub
+
+Extract the ZIP. Open PowerShell in the extracted repository root (the directory containing `README.md`, `frontend/` and `backend/`).
+
+Create an empty GitHub repository, for example `sports-at-paradox-2027`, and then run:
 
 ```powershell
 git init
 git add .
-git commit -m "Prepare Sports at Paradox 2027 for production"
+git commit -m "Prepare Sports at Paradox 2027 for launch"
 git branch -M main
 git remote add origin https://github.com/YOUR-ORG/sports-at-paradox-2027.git
 git push -u origin main
 ```
 
-Replace `YOUR-ORG` with the GitHub organisation or account that owns the repository. If the project is already a Git repository with a remote, do not run `git init` or add another remote; just commit and push the changes.
+Replace `YOUR-ORG` with your GitHub username or organisation. Keep the repository private until you are ready to make the source public. Environment files and secrets are excluded by `.gitignore`.
 
-The included GitHub Actions workflow runs the backend tests and the frontend production build on pushes and pull requests to `main`. Wait for both checks to pass before deploying.
+The included GitHub Actions workflow runs backend tests and the frontend TypeScript/Vite production build on pushes to `main` and pull requests. Wait for the workflow to pass before treating the deployment as release-ready.
 
-## 2. Create the production PostgreSQL database on Neon
+## 2. Create the Neon PostgreSQL database
 
-1. Create a Neon account and a new project named `sports-at-paradox-prod`.
-2. Select **Singapore** (`aws-ap-southeast-1`) as the region. Keep the API and database in the same region where possible to reduce network latency.
-3. Create/use the production branch and database. Do not use a development database that contains demo records.
-4. In Neon, open **Connect**, enable **Connection pooling**, and copy the pooled connection string. It normally contains `-pooler` in the hostname and includes SSL parameters. Copy the complete string exactly from the Console; do not construct the hostname yourself.
-5. Keep the database password private. Never paste it into source code, a GitHub commit, a screenshot or a public message.
+1. Sign in at [Neon](https://neon.com/).
+2. Create a new project named `sports-at-paradox-2027`.
+3. Choose **AWS Asia Pacific (Singapore)** / `aws-ap-southeast-1`.
+4. Keep the default database and role unless you have a naming convention.
+5. Open the **Connect** dialog and copy both connection variants as needed:
+   - **Direct / unpooled** connection: use it only from your local machine for schema initialization and administrative CLI commands.
+   - **Pooled** connection: use it for the deployed Vercel API. The hostname contains `-pooler`.
+6. Store these strings in a password manager. Do not paste them into source code or commit them.
 
-The backend accepts the standard `postgresql://` URL from Neon and normalizes it to the Psycopg 3 SQLAlchemy driver. The connection-pooler compatibility setting is already applied in `backend/app/database.py`.
+Neon connection strings include SSL parameters. Copy the whole string exactly. The backend uses Psycopg 3 and SQLAlchemy and normalizes the standard `postgresql://` URL automatically.
 
-The Free database tier is appropriate for development and a deployment rehearsal. For the live event, use Neon Launch and review compute, storage, transfer and restore-history settings. The Free compute suspends after five minutes idle. Launch also scales to zero by default, but you can disable scale-to-zero during the event window to avoid a wake-up delay; that compute remains billable while running. Re-enable scale-to-zero after the event if desired. Keep an eye on Neon spend notifications and usage.
+## 3. Initialise the empty production database and create the first Core account
 
-## 3. Deploy the FastAPI backend on Render
+Do this **before deploying the backend**. The API does not create tables or seed records during import or requests. The database is intentionally empty: no sports, events, fixtures, results, announcements, or user accounts are preloaded.
 
-The root `render.yaml` is a Render Blueprint. It configures a Docker web service in Singapore using the backend Dockerfile and a `1c-2g` starting compute plan.
+In PowerShell, from the repository root:
 
-1. Create a Render account and connect the GitHub account that owns the repository.
-2. From the Render Dashboard choose **New → Blueprint**.
-3. Select the `sports-at-paradox-2027` repository and the `main` branch. Render should detect the root `render.yaml` and show the service `sports-at-paradox-api`.
-4. Review the service before applying the Blueprint. Confirm the region is Singapore and the plan is `1c-2g` (1 CPU / 2 GB RAM). The current published Render compute price for that plan is USD $25/month, excluding applicable taxes and any workspace/other usage. The smaller `0.5c-512mb` plan is currently USD $7/month, but use it for a test or light staging instance rather than assuming it will handle peak tournament traffic.
-5. Apply the Blueprint. Render creates the service and prompts for the environment variables marked `sync: false`.
-6. Set these values in the Render service's **Environment** settings:
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env
+```
+
+In `backend/.env`, change `DATABASE_URL` to the **direct, unpooled Neon URL** and set a local-only JWT secret. Example structure:
+
+```dotenv
+APP_ENV=development
+DATABASE_URL=postgresql://DB_USER:DB_PASSWORD@YOUR-DIRECT-ENDPOINT.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+JWT_SECRET=local-bootstrap-secret-change-this-value
+TOKEN_EXPIRY_MINUTES=720
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+SEED_DEMO=false
+```
+
+Replace the URL placeholders with your exact direct URL. Do not include angle brackets. Do not use the pooled host for schema initialization.
+
+Initialise tables (this does not create any records):
+
+```powershell
+python -m app.cli init-db
+```
+
+Create the first Core account:
+
+```powershell
+python -m app.cli create-core --name "Sports Core" --email "YOUR-ADMIN-EMAIL"
+```
+
+The CLI prompts for the password twice. Use a unique password of at least 12 characters. Do not supply the password as a command-line argument, because shell history can retain it.
+
+**Verify the database is empty except for its schema and the Core account.** The house list is a built-in validation list, not database rows.
+
+### If you are reusing an older development database
+
+The safer option is to create a new Neon project. If you intentionally need to wipe a previous database, first check that it contains nothing you need. With `backend/.env` pointing to that database's direct URL, run:
+
+```powershell
+python -m app.cli clear-data
+```
+
+Type the exact confirmation `CLEAR ALL SPORTS DATA` when prompted. This irreversibly deletes all user accounts, events, fixtures, results, performance entries, announcements, custom sections, assignments and audit records. It retains the database schema. Afterwards run `python -m app.cli init-db` and `python -m app.cli create-core ...` again. Do not run this on a database containing real information you want to keep.
+
+## 4. Deploy the FastAPI backend to Vercel
+
+1. Sign in at [Vercel](https://vercel.com/).
+2. Select **Add New → Project** and import the GitHub repository.
+3. Name the project `sports-at-paradox-api`.
+4. Set **Root Directory** to `backend` (not the repository root).
+5. Enable the option to include files outside the root only if Vercel explicitly requires it; this backend is self-contained under `backend/`.
+6. Let Vercel detect the Python/FastAPI app. Do not set a Node build command, static output directory, or frontend framework preset for this project. FastAPI is detected from `requirements.txt`; the exported ASGI object is `app` in `app/main.py`.
+7. The included `backend/.python-version` selects Python 3.12. The included `backend/vercel.json` sets the Function region to Singapore (`sin1`).
+8. Before deploying, add the environment variables below in **Project → Settings → Environment Variables**. Choose the **Production** environment (and Preview too only if you want preview deployments to use the production database; normally do not).
 
 | Variable | Value |
 |---|---|
 | `APP_ENV` | `production` |
-| `DATABASE_URL` | The complete Neon **pooled** PostgreSQL connection string copied in Step 2 |
-| `JWT_SECRET` | Keep the strong secret generated by the Blueprint. Do not replace it with a short or reused password. |
-| `CORS_ORIGINS` | The exact frontend production origin(s), comma-separated, e.g. `https://sports-at-paradox-2027.vercel.app` |
-| `TOKEN_EXPIRY_MINUTES` | `720` (12 hours) unless the department chooses a shorter session |
+| `DATABASE_URL` | Full **pooled** Neon connection URL (hostname includes `-pooler`) |
+| `JWT_SECRET` | A unique random secret of at least 32 characters |
+| `TOKEN_EXPIRY_MINUTES` | `720` |
+| `CORS_ORIGINS` | Exact frontend production origin, e.g. `https://sports-at-paradox-frontend.vercel.app` |
 | `SEED_DEMO` | `false` |
 
-`CORS_ORIGINS` must contain only exact HTTPS origins, without a path or `/api`. Do not use `*`. Add the final custom domain as another origin only after it has been configured. Vercel Preview URLs have different origins; do not open production CORS to every preview hostname. Use the production domain for launch validation.
+Generate a strong JWT secret locally (run in PowerShell; Python is installed):
 
-7. Save changes and deploy. Render builds the container from `backend/Dockerfile` and starts Uvicorn on the injected `PORT`.
-8. Copy the Render service URL, such as `https://sports-at-paradox-api.onrender.com`.
-9. Open `https://YOUR-API-HOST.onrender.com/api/health`. It must return HTTP 200 with `status: ok` and `database: ok`. If it returns 503, check the Neon URL and Render logs. If the deployment fails at startup, check all required production variables first.
-
-The production API intentionally disables the interactive Swagger/OpenAPI documentation routes. `/api/health` remains available for the hosting health check.
-
-### Create the first Core account
-
-The production database is intentionally empty because `SEED_DEMO=false`. After the API has started successfully, open the Render service's **Shell** and run:
-
-```bash
-python -m app.cli create-core --name "Sports Core" --email "YOUR-ADMIN-EMAIL"
+```powershell
+py -3.12 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-The command asks for the password interactively and asks you to confirm it. Use a unique password with at least 12 characters. Do not put a production password in a shell command or source file. The bootstrap command refuses to create a second initial Core account. After signing in, Core can create the remaining department accounts and appoint event teams from the management portal.
+Copy the generated value into Vercel's `JWT_SECRET` field. Do not commit it. The `CORS_ORIGINS` value must be an origin only: `https://...`, with no `/api`, path, or trailing slash. If you later add a custom domain, add its exact HTTPS origin as a comma-separated value.
 
-## 4. Deploy the Vite frontend on Vercel
+9. Deploy the backend project. Copy its production domain, for example `https://sports-at-paradox-api.vercel.app`.
+10. Verify:
 
-1. Create a Vercel account and connect the same GitHub repository.
-2. Choose **Add New → Project** and import `sports-at-paradox-2027`.
-3. Set **Root Directory** to `frontend` (not the repository root).
-4. Confirm the Vite project settings:
-   - Framework preset: **Vite**
+```text
+https://YOUR-BACKEND-PROJECT.vercel.app/api/health
+```
+
+Expected JSON:
+
+```json
+{"status":"ok","database":"ok","service":"sports-at-paradox-2027"}
+```
+
+If it returns a database error, check the Vercel Function logs and confirm that `DATABASE_URL` is the full pooled Neon URL with SSL parameters.
+
+## 5. Deploy the React/Vite frontend to Vercel
+
+1. In Vercel, select **Add New → Project** and import the same GitHub repository again. This is a separate project, not a duplicate folder deployment under the API project.
+2. Name it `sports-at-paradox-frontend`.
+3. Set **Root Directory** to `frontend`.
+4. Framework preset: **Vite**.
+5. The included `frontend/vercel.json` already sets:
    - Install command: `npm install --no-audit --no-fund`
    - Build command: `npm run build`
    - Output directory: `dist`
-   - Node.js: **22.x** (22.12 or later)
-5. Add the Vercel Production environment variable:
+   - SPA rewrite to `index.html` and security/cache headers.
+6. Add the environment variable:
 
-   | Variable | Value |
-   |---|---|
-   | `VITE_API_BASE_URL` | `https://YOUR-API-HOST.onrender.com/api` |
+| Variable | Value |
+|---|---|
+| `VITE_API_BASE_URL` | `https://YOUR-BACKEND-PROJECT.vercel.app/api` |
 
-   Use the actual Render service URL and include `/api` at the end. Do not add a trailing slash. `VITE_` variables are embedded into the frontend during the build, so redeploy after changing this value.
+7. Deploy the frontend. Copy the production domain, e.g. `https://sports-at-paradox-frontend.vercel.app`.
+8. Return to the backend Vercel project and set `CORS_ORIGINS` to that exact frontend origin (no trailing slash), then redeploy the backend.
+9. Redeploy the frontend once more if you changed `VITE_API_BASE_URL` after its initial deployment.
 
-6. Deploy. The `frontend/vercel.json` file contains the SPA rewrite so direct URLs such as `/events/cricket` and `/matches/123` resolve to the React application, plus cache rules for the service worker and assets.
-7. Copy the production Vercel domain, for example `https://sports-at-paradox-2027.vercel.app`.
-8. Go back to Render → Environment and set `CORS_ORIGINS` to that exact domain (and any approved custom frontend domain, comma-separated). Save and redeploy the API.
-9. Reload the Vercel site and verify public data and management login. If the browser reports a CORS error, compare the browser's exact `Origin` with `CORS_ORIGINS` in Render. Include scheme and hostname, but no path.
+The frontend environment variable is compiled into the Vite bundle. Changes require a new frontend deployment.
 
-### Vercel plan note
+## 6. Optional: deploy both projects using the Vercel CLI
 
-Vercel's Hobby plan is specified for personal or non-commercial use. Because this is an official institutional/event platform, confirm that the intended deployment qualifies under Vercel's current terms. If it does not, use a Pro/team plan or host the static frontend on another provider. The Vite build itself remains a static SPA and does not require Vercel server functions.
+Use the Git-connected Vercel projects above for the first release; Vercel then deploys on each push to `main`. If you prefer commands, install the CLI:
 
-## 5. Firebase: will it work?
+```powershell
+npm install --global vercel
+vercel login
+```
 
-Yes, but it is not the simplest fit for this codebase.
+Link and deploy the frontend project from its own root:
 
-- **Firebase Hosting** can serve the Vite frontend as a static single-page application.
-- **Cloud Run** can run the existing Python/FastAPI Docker container and Firebase Hosting can route API paths to it.
-- The existing backend is built around SQLAlchemy models and PostgreSQL. Replacing PostgreSQL with **Cloud Firestore** would be a separate data-layer rewrite because Firestore is a document/NoSQL database, not a drop-in PostgreSQL replacement.
+```powershell
+cd frontend
+vercel link
+vercel --prod
+```
 
-If your team wants a Google Cloud-only stack, use Firebase Hosting + Cloud Run + PostgreSQL (for example Cloud SQL for PostgreSQL). Do not switch this application to Firestore just to use Firebase Hosting. For this repository, Vercel + Render + Neon is fewer moving parts and keeps the backend/database technology already implemented.
+Choose the existing `sports-at-paradox-frontend` project during linking.
 
-## 6. Domain and installable app
+Link and deploy the backend project separately:
 
-- Keep the Vercel-provided HTTPS domain for initial validation.
-- If an official Paradox/IIT domain is available, add it in Vercel's Domains page and complete the DNS records it provides. Add the final `https://` origin to Render `CORS_ORIGINS` and redeploy the API.
-- Android: open the production site in Chrome and choose **Install app** / **Add to Home screen**.
-- iPhone: open the production site in Safari, tap **Share**, then **Add to Home Screen**.
-- The PWA shell may be available offline, but schedules, current scores and all management operations need an internet connection. Never treat an offline page as a live result feed.
+```powershell
+cd ..\backend
+vercel link
+vercel --prod
+```
 
-## 7. Production smoke-test checklist
+Choose the existing `sports-at-paradox-api` project during linking. Environment variables must already be configured in Vercel. The CLI will use the corresponding project linkage stored in each folder's `.vercel/` directory; `.vercel/` is ignored by Git.
 
-Do this with real accounts and real event data before announcing the URL.
+## 7. First login and populate the application
 
-### Infrastructure
+1. Open the frontend production URL.
+2. Open the management/login link.
+3. Sign in using the Core email and password created in step 3.
+4. Create the first event yourself. Choose its category, type/name and either **Inter-house** or **Open competition**.
+5. Assign its Event Head and Event Deputy Head; then add Event Volunteers.
+6. Configure the page modules and custom sections.
+7. Add fixtures, locations, schedule and event announcements.
+8. For Inter-house competitions, choose from the built-in 12-house list. The backend validates house spellings and prevents the same house appearing on both sides of an inter-house fixture.
+9. Submit, approve and publish official results. Only published results are visible publicly.
+10. Publish the event only after reviewing its public page.
 
-- [ ] Render `/api/health` returns HTTP 200 and database `ok`.
-- [ ] Vercel production deployment has a successful build log.
-- [ ] Render and Neon are both in Singapore.
-- [ ] `APP_ENV=production`, `SEED_DEMO=false`, strong `JWT_SECRET` and exact CORS origins are set.
-- [ ] No `.env`, database file, test data or demo password is committed.
+There are no default sports to remove: the public page starts empty until you create and publish events.
 
-### Access control
+## 8. Production verification checklist
 
-- [ ] Public visitors can browse published events, fixtures, published scores and announcements without signing in.
-- [ ] Admin routes reject unauthenticated requests.
-- [ ] Core can create and assign department/event team members.
-- [ ] Super Coordinators and Coordinators see only assigned events and permissions.
-- [ ] Event Head/Deputy Head can manage only their assigned event.
-- [ ] Event Volunteers cannot approve or publish their own submitted results.
-- [ ] A user assigned to one event cannot access another event's management data.
+- [ ] GitHub Actions passes both backend tests and frontend build.
+- [ ] Backend Vercel deployment is successful in `sin1`.
+- [ ] Neon database region is Singapore (`aws-ap-southeast-1`).
+- [ ] `GET /api/health` returns `status: ok` and `database: ok`.
+- [ ] Frontend Vercel deployment is successful.
+- [ ] `VITE_API_BASE_URL` points to the backend `/api` URL.
+- [ ] Backend `CORS_ORIGINS` exactly matches the frontend production origin.
+- [ ] Public home page has no competitions until the team creates and publishes one.
+- [ ] No demo accounts, fixtures, results or announcements exist in the database.
+- [ ] Core login works and a password change succeeds.
+- [ ] Event Head / Deputy / Volunteer permissions have been tested separately.
+- [ ] Inter-house event fixture and performance forms offer all 12 houses.
+- [ ] Open event forms do not require a house.
+- [ ] Results remain private until approved and published.
+- [ ] Public routes load directly on mobile and desktop.
+- [ ] PWA installation and the Paradox app icon are checked on Android and iOS.
+- [ ] Neon backup/restore process and Vercel usage alerts are configured.
+- [ ] A rehearsal with the real event team has been completed before sharing the URL widely.
 
-### Tournament information
+## 9. Secure the login endpoint with Vercel Firewall
 
-- [ ] Confirm each event's actual **Inter-house** or **Open** format.
-- [ ] Confirm the official twelve-house spelling and use only approved fixtures.
-- [ ] Enter a test fixture and confirm it appears in the public feed.
-- [ ] Mark a test fixture Live and verify the public match centre updates.
-- [ ] Submit, approve and publish a test result; verify the score is hidden before publication and visible afterwards.
-- [ ] Confirm points-table configuration matches the approved sport rules. Do not use the basic W/D/L table where cricket NRR, set difference, chess tie-breaks or other custom scoring rules apply.
-- [ ] Publish and unpublish a test event announcement and verify public visibility.
+The API validates credentials and issues signed sessions, but the application does not currently maintain a distributed login-attempt counter. Add a Vercel WAF rate-limit rule to the **backend Vercel project** before inviting the full team:
 
-### Device and load checks
+1. Open the `sports-at-paradox-api` project in Vercel.
+2. Open **Firewall** and choose **Configure → New Rule**.
+3. Add conditions: **Request Path** equals `/api/auth/login` AND **Request Method** equals `POST`.
+4. Choose **Rate Limit**, Fixed Window, `60 seconds`, `10 requests`, keyed by source IP.
+5. Set the action to **Too Many Requests (429)**.
+6. Save, review and publish the rule. Start with the rule in Log mode if you want to inspect matching traffic before enforcing it.
 
-- [ ] Test Android Chrome and iPhone Safari, including Add to Home Screen.
-- [ ] Test desktop, tablet and phone widths; check navigation, form submission, checkboxes, dropdowns, modals and tables.
-- [ ] Test a weak mobile connection and a temporary API outage. Confirm the UI shows an error/stale-data warning instead of presenting old data as live.
-- [ ] Run a controlled load test before the event against the actual hosting resources. Do not infer peak capacity from a successful developer test.
-- [ ] Verify database backup/restore procedure and keep a copy of the final fixtures and results outside the hosting provider.
+Vercel documents WAF rate limiting as available on all plans, but its usage-based rate-limiting charges are separate from the plan fee. Review the pricing dialog shown in the dashboard before publishing. Counters are per region; this API is pinned to Singapore (`sin1`). See [Vercel WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) and [WAF usage and pricing](https://vercel.com/docs/vercel-firewall/vercel-waf/usage-and-pricing).
 
-## 8. Important scope and launch limitations
+## 10. Neon plan choice for rehearsals and event day
 
-The application is prepared for deployment, but the following are not represented as finished enterprise features:
+Neon's Free plan currently includes 100 compute-unit hours per project per month, 1 GB of database storage per project, and 5 GB of public network transfer. Free compute suspends after five minutes of inactivity and that scale-to-zero behaviour cannot be disabled. The first database request after an idle period may therefore be slower while compute wakes up. This is acceptable for development and early rehearsals, but test it with your actual traffic pattern before relying on it for a live match-day experience.
 
-- Match-centre live refresh is polling (not WebSockets). It refreshes at the intervals documented in the UI.
-- The default points table supports configured win/draw points; sport-specific cricket net run rate, volleyball set difference, football goal difference and chess tie-break rules still need to be implemented/verified against final regulations before enabling those tables.
-- Banner/custom image content currently uses image URLs rather than an integrated authenticated file-upload/storage service.
-- Password reset and invite emails are not implemented; initial accounts and temporary passwords are managed by Core.
-- A full production security review, dependency audit, concurrency/load test and recovery drill must be completed before event-day use.
-- The current API does not have a shared/distributed login rate limiter. Before public launch, add an edge/WAF rate limit for `/api/auth/login` (or a shared rate-limit store) and keep the API at one instance until that protection is in place. Do not rely on browser-side throttling for account security.
-- Management access currently uses bearer tokens stored by the frontend. Use strong unique passwords, restrict account creation to authorised Core/Deputy Core users, and review accounts and access permissions before the event.
+Neon Launch is usage-based and lets you disable scale-to-zero. Consider it for the event period if you need the database to remain awake during match operations. Set spending alerts and monitor compute, storage and egress. Current plan limits and rates are documented at [Neon plans](https://neon.com/docs/introduction/plans).
 
-Treat the Vercel and GitHub Actions build results as the frontend release gate. The development environment used to prepare this package could not reach the npm registry consistently, so the full frontend build is not certified by this local session. The included GitHub Actions workflow and Vercel deployment will run the actual build in their build environments.
+## 11. Vercel plan eligibility
+
+Vercel's current Terms state that the Hobby plan is for personal or non-commercial use. This is an official institutional festival application, so confirm with the institution and Vercel that the intended use qualifies before relying on Hobby. If it does not, use a plan that permits the deployment. Check [Vercel Terms of Service](https://vercel.com/legal/terms) and current [Vercel pricing](https://vercel.com/pricing).
+
+## 12. Platform notes and limits
+
+- Vercel runs FastAPI as a serverless Function. Do not rely on in-process background workers, scheduled loops, or local filesystem persistence. The current platform uses request/response APIs and Neon for persistent records.
+- Use the Neon pooled URL for the deployed API. Neon documents pooled connections as the default choice for web/serverless workloads; use direct connections for schema initialization, migrations, and similar administrative tasks.
+- The API and database are in Singapore to minimise their round-trip latency. Vercel serves frontend static assets through its global CDN.
+- The current release does not include an email invitation/password-reset service, persistent media upload storage, or live WebSocket score streaming. Create and manage staff accounts through the Core management interface; host any event banners at stable HTTPS image URLs until a persistent object-storage service is added.
+- Advanced sport-specific tie-break calculations must be checked against the final rules before the official competition tables are relied on.
+- No image/object storage service is included. Event banners and custom images currently use external HTTPS image URLs. Avoid uploading sensitive/private files to untrusted image hosts.
+- Sport-specific scoring rules must be configured and verified for each competition before relying on automated tables. Generic W/D/L standings are not a replacement for cricket NRR, goal difference, volleyball set difference, or chess tie-break rules.
+- There is no email invitation/password-reset workflow in the current release; Core creates staff accounts and shares credentials securely.
+- Confirm that your Vercel account's plan terms fit this official event use. The free Hobby plan is restricted to personal or non-commercial use; Vercel's terms and plan details can change.
+- Check Neon usage and billing limits before event day. For a public tournament day, avoid a database tier that could pause or suspend compute unexpectedly.

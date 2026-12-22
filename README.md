@@ -1,218 +1,145 @@
 # Sports at Paradox 2027
 
-A standalone sports information and event administration platform for Paradox 2027. It is intentionally independent from Sports OMS.
+An independent sports information and event administration platform for Paradox 2027. Participants use the public portal without logging in. Department and event-team members use the authenticated management portal.
 
-## What is included
+## Launch baseline: intentionally empty
 
-- Public sports portal. Participants can browse events, schedules, published results, event-wise standings and announcements without an account.
-- Authenticated management portal for Sports Department and event teams.
-- Department hierarchy: Core, Deputy Core, Super Coordinator, Coordinator and Volunteer.
-- Event hierarchy: Event Head, Event Deputy Head and Event Volunteer.
-- Event-scoped access and per-assignment permissions. One account can hold multiple assignments.
-- Event page builder with platform modules and event-specific custom sections.
-- Event creation from the admin portal, so future competitions can be added without changing application code.
-- Fixture management, result submission, separate verification and publication stages.
-- Separate athletics performance entry for race times, distances and measurable results, with ASC/DESC ranking direction and result approval.
-- Public API deliberately hides submitted/unapproved result details.
-- Public match centre with live, today, upcoming, yesterday and published-results filters, backed by a public fixture feed.
-- Event announcements, audit history and seed data for the eight initial sports/competition pages.
+The application starts with **no events, sports, fixtures, scores, announcements, demo users, or demo accounts**. The Sports Department enters all competitions and staff accounts after deployment.
+
+The following 12 house names are built in as selectable values for Inter-house competitions only:
+
+1. Sundarbans
+2. Saranda
+3. Nilgiri
+4. Nallamala
+5. Pichavram
+6. Bandipur
+7. Wayanad
+8. Namdapha
+9. Gir
+10. Kaziranga
+11. Corbett
+12. Kanha
+
+House names are not events or seeded records. For Open competitions, house affiliation is not required.
 
 ## Technology
 
-- Frontend: React, TypeScript, Vite, React Router and Lucide icons.
-- Backend: FastAPI, SQLAlchemy 2 and Pydantic.
-- Authentication: signed bearer tokens and PBKDF2 password hashes.
-- Local database: SQLite by default. PostgreSQL is supported by setting `DATABASE_URL` to a PostgreSQL SQLAlchemy URL. The backend requirements install Psycopg 3.3.10 with its matching binary package, including a CPython 3.14 Windows x64 wheel.
+- Frontend: React, TypeScript, Vite
+- Backend: Python 3.12, FastAPI, SQLAlchemy, Psycopg 3
+- Database: Neon PostgreSQL
+- Hosting: Vercel for both frontend and FastAPI backend
+- Installability: Progressive Web App (PWA)
 
-## Run locally
+The repository is deployed as **two Vercel projects from the same GitHub repository**:
 
-You need Python 3.11+ and Node.js 20.19+ or 22.12+. The frontend pins `@types/node` to 22.20.8, which satisfies Vite 7.1.11’s optional peer dependency (`^20.19.0 || >=22.12.0`). The API fallback uses the current browser hostname on port 8000 so local development works from a phone over the same Wi-Fi network; production deployments should set `VITE_API_BASE_URL` explicitly when the API is on a separate host.
+- `frontend/` is the Vite static frontend.
+- `backend/` is the FastAPI Python Function.
+
+There is no Render service, Docker deployment, Firebase dependency, or other hosting service in this setup.
+
+## Local setup (Windows PowerShell)
+
+Open two PowerShell terminals from the repository root.
 
 ### 1. Backend
 
-```bash
+```powershell
 cd backend
-python -m venv .venv
-# Windows PowerShell:
-.venv\\Scripts\\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env   # Windows: copy .env.example .env
+Copy-Item .env.example .env
+notepad .env
+```
+
+For local SQLite development, the example `.env` is ready to use. Keep `SEED_DEMO=false`. Initialise the empty database:
+
+```powershell
+python -m app.cli init-db
+```
+
+Start the API:
+
+```powershell
 uvicorn app.main:app --reload --port 8000
 ```
 
-The API is at `http://localhost:8000/api`. Interactive API documentation is at `http://localhost:8000/docs`.
-
-The first run creates the SQLite database and seeds demo events and accounts because `SEED_DEMO=true` by default. For a fresh non-demo deployment, set `SEED_DEMO=false` and create the first Core account using the CLI after the API package is installed:
-
-```bash
-cd backend
-python -m app.cli create-core --name "Sports Core" --email "your-admin@example.org"
-```
-
-The CLI securely prompts for the password and confirmation. Do not pass production passwords as command-line arguments.
+Local API health check: `http://localhost:8000/api/health`.
 
 ### 2. Frontend
 
-In a second terminal:
+In the second terminal:
 
-```bash
+```powershell
 cd frontend
 npm install
-cp .env.example .env   # Windows: copy .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open the URL printed by Vite, normally `http://localhost:5173`.
 
+The frontend uses the same host on port `8000` by default during local development. To point it elsewhere, set `VITE_API_BASE_URL` in `frontend/.env.local` to the API base URL including `/api`.
 
-### Windows / Python 3.14 dependency note
+## First Core account
 
-The PostgreSQL driver is pinned as `psycopg[binary]==3.3.10`. Keep the `psycopg` and `psycopg-binary` versions matched; install the project using `pip install -r requirements.txt` rather than manually pinning the binary package to an older release. The local default database is SQLite, but the driver is included so the same backend environment can also connect to PostgreSQL.
-
-If an earlier install attempt failed, stay in the activated backend virtual environment and rerun:
+A production database starts empty. There is no default login and no password embedded in the repository. After the Neon database is created and the backend `.env` points at its **direct, unpooled** connection string, initialise its schema and create the first Core account:
 
 ```powershell
-python -m pip install --upgrade pip
-pip install -r requirements.txt
+cd backend
+.venv\Scripts\Activate.ps1
+python -m app.cli init-db
+python -m app.cli create-core --name "Sports Core" --email "YOUR-ADMIN-EMAIL"
 ```
 
-## Demo accounts
+The command prompts for a password and confirmation. Use a unique password of at least 12 characters. The initial Core account can then create department users, event teams and competitions from the management portal.
 
-These are development-only accounts. Change passwords and rotate `JWT_SECRET` before any deployment.
+## Removing records from an existing database
 
-| Designation | Email | Password |
-|---|---|---|
-| Core | `core@sports.paradox` | `ParadoxCore2027!` |
-| Deputy Core | `deputy@sports.paradox` | `ParadoxDeputy2027!` |
-| Super Coordinator | `super@sports.paradox` | `ParadoxSuper2027!` |
-| Coordinator | `coordinator@sports.paradox` | `ParadoxCoord2027!` |
-| Department Volunteer | `volunteer@sports.paradox` | `ParadoxVolunteer2027!` |
-| Cricket Event Head | `cricket.head@sports.paradox` | `CricketHead2027!` |
-| Cricket Event Deputy | `cricket.deputy@sports.paradox` | `CricketDeputy2027!` |
-| Cricket Event Volunteer | `cricket.volunteer@sports.paradox` | `CricketVolunteer2027!` |
+If you are connecting to a database used by an earlier development build, it may already contain old sample records. **The recommended route is to create a new, empty Neon project/database.**
 
-The Super Coordinator, Coordinator and Department Volunteer demo accounts are assigned to the Cricket event as examples. The three Cricket event-team accounts demonstrate the separate event hierarchy.
+If you deliberately want to wipe an existing database, configure `backend/.env` with that database's direct connection string and run:
 
-## Official houses and competition formats
+```powershell
+python -m app.cli clear-data
+```
 
-The application includes the 12 official Paradox houses in this order: **Sundarbans, Saranda, Nilgiri, Nallamala, Pichavram, Bandipur, Wayanad, Namdapha, Gir, Kaziranga, Corbett and Kanha**.
-
-Each event has a competition format:
-
-- **Inter-house:** each fixture side must be affiliated with a different official house. A side can be a house team or named player/pair, so the participant name is stored separately from the official house affiliation. Fixture forms use house selectors for affiliations. The event-wise points table starts with all 12 houses, including houses that have not played yet, and calculates standings only from published results. Performance entries in an inter-house athletics event require a house affiliation and show the house in the category leaderboard. Athletics results are ranked by the configured performance measure; an overall house-points formula is not assumed until the department sets the position-to-points rules.
-- **Open competition:** participants and teams can be entered by name without forcing them into house-versus-house fixtures. A house affiliation can still be selected for individual performance entries when relevant.
-
-Core or an authorised event editor chooses the format when creating an event and can change it later. Before switching an event with existing fixtures to Inter-house, assign two different official house affiliations to each fixture. The displayed participant can remain a player name, pair name or team name; the house affiliation is stored separately. Fixture teams can edit those affiliations before switching the event format. The public match centre also supports a house-wise fixture filter.
-
-The current demo seed marks Cricket, Football and Volleyball as Inter-house because their example event descriptions are house-wise. Other seeded events start as Open until the department confirms their actual format. These are demonstration defaults, not a statement of the final tournament draw.
-
-## Initial event pages
-
-Seed data creates Cricket, Football, Badminton, Volleyball, Basketball, Chess, Kampus Run and Athletics. These are starter pages with illustrative content, not confirmed tournament fixtures. Replace the sample content with approved Paradox information.
-
-## Role and permission model
-
-### Department hierarchy
-
-- **Core:** unrestricted department and platform access.
-- **Deputy Core:** unrestricted operational access.
-- **Super Coordinator:** access to assigned events, including review/publish permissions where granted.
-- **Coordinator:** access to assigned event operations and content functions.
-- **Volunteer:** limited access to assigned work. The seeded department volunteer can submit results for the example Cricket event.
-
-### Event hierarchy
-
-- **Event Head:** manages the assigned event page, fixtures, announcements, result review and event volunteers.
-- **Event Deputy Head:** same operational event permissions by default, excluding department-wide authority.
-- **Event Volunteer:** can view assigned event management information and submit results. Cannot approve or publish their own result.
-
-Access is checked against the user's event assignment and permission list on every protected API request. A user can hold multiple assignments. Event Heads and Deputies can add/remove Event Volunteers for their event; only Core/Deputy Core can create accounts or grant department-level roles and appoint Event Heads/Deputies.
-
-### Result publication workflow
-
-`Submitted → Approved → Published`
-
-- A result entry is never made public merely because it was submitted.
-- A different authorised reviewer must approve a non-root submitter's result.
-- Publishing requires the result to be approved.
-- Rejected results return to the event team for correction.
-
-### Event-wise points tables
-
-For team sports, the public points table is calculated from published results only. The default is 3 points for a win and 1 for a draw. Configure `scoring_config` per event to change `points_per_win` and `points_per_draw` in the Event Page editor. This first version uses winner/draw outcomes for the default table; sport-specific score validation, net run rate, set difference and advanced tie-breakers should be configured when each competition's final rules are confirmed. Athletics and race pages use a separate performance-entry workflow: the event team enters the participant, category and value (such as seconds or metres), chooses whether lower or higher is better, then submits it for verification and publication. Public leaderboard ranks are calculated separately within each category.
-
-## Adding an event
-
-1. Sign in as Core or Deputy Core.
-2. On Overview, choose **Create event**.
-3. Select Physical Sport, Athletics or Chess, enter the event name and sport/format.
-4. Open the new event under Event page and configure its modules, public description and custom sections.
-5. Create the relevant user accounts under Accounts & Roles.
-6. Open the event's Event Team page and assign Event Head, Event Deputy Head and Event Volunteers.
-7. Create fixtures, enter results and publish official announcements.
-8. Publish the event page when its information is ready for participants.
-
-## API overview
-
-Public endpoints (no login):
-
-- `GET /api/public/houses` (official house directory; no login)
-- `GET /api/public/events`
-- `GET /api/public/events/{slug}`
-- `GET /api/public/fixtures` (public match-centre feed; unapproved result details are redacted)
-- `GET /api/public/matches/{id}` (public match detail; only published score details are returned)
-- `GET /api/public/announcements`
-
-Authenticated endpoints include:
-
-- `/api/auth/login`, `/api/auth/me`, `/api/auth/change-password`
-- `/api/admin/overview`, `/api/admin/users`, `/api/admin/assignments`
-- `/api/admin/events` and event page/section management
-- `/api/admin/events/{id}/matches`, fixture editing and result workflow routes
-- `/api/admin/events/{id}/performances`, athletics performance submission, approval and publication routes
-- `/api/admin/events/{id}/announcements`
-- `/api/admin/events/{id}/team`, `/api/admin/audit`
-
-See `/docs` on the local/development API for the full schema; interactive API documentation is disabled in production.
+The command requires you to type `CLEAR ALL SPORTS DATA`. It permanently deletes every user, event, fixture, result, performance entry, announcement, custom section, assignment and audit record. It preserves the schema and the built-in 12-house list. Recreate the Core account afterwards. Do not run this against a database containing data you need.
 
 ## Deployment
 
-The repository includes a Vercel configuration for the Vite frontend, a Render Blueprint and Dockerfile for the FastAPI backend, GitHub Actions checks, and environment examples. For the recommended Vercel + Render + Neon production deployment, follow [`DEPLOYMENT-GUIDE.md`](DEPLOYMENT-GUIDE.md) step by step. Do not deploy the development demo database or accounts.
+Follow [`DEPLOYMENT-GUIDE.md`](DEPLOYMENT-GUIDE.md) for the full Vercel + Neon instructions, including separate Vercel project root directories, environment variables, database bootstrap, Core-account creation, CORS, CLI deployment and production verification.
 
-## Docker Compose
+## Useful commands
 
-```bash
-# Set a secure JWT_SECRET in your shell or .env file first
-docker compose up --build
-```
+Backend tests:
 
-The compose setup is intended for a local demonstration with persistent SQLite volume storage. For production, use managed PostgreSQL and deploy the frontend and API with the environment settings above.
-
-## Tests
-
-```bash
+```powershell
 cd backend
+pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The included backend tests cover public unauthenticated access, event scoping, result privacy before publication, separate review and publish stages, athletics ranking, password changes, dashboard activity isolation, hierarchy restrictions, live fixture status updates, official house validation and inter-house fixture affiliation workflows. The test database is recreated at the start of each test run.
+Frontend production build:
 
-## Current scope and known follow-on work
+```powershell
+cd frontend
+npm install
+npm run build
+```
 
-This is a functional foundation for the initial release, not a fully certified production deployment. Before live tournament use, configure an edge/WAF or shared-store rate limit for `/api/auth/login`, complete a security review and load test, and verify database backup/restore. Sport-specific scoring validations and tie-breakers (cricket net run rate, volleyball set difference, football goal difference, chess tie-breaks and athletics house-points rules), participant notification subscriptions, CSV imports for fixtures/participants, authenticated image uploads, password reset/invite emails, and richer chess pairing/athletics timing imports are follow-on work. The first version accepts banner image URLs. The current points table is for simple win/draw/loss competitions and must not be used as the scoring engine for races or sports requiring complex tie-break rules.
+## Important production notes
 
-## Interface design (dark match-centre edition)
-
-The current interface follows the supplied dark sports-score app reference. It uses a near-black application canvas (`#08090D`), graphite cards (`#15171D` / `#1C1F26`), white primary text, muted grey metadata and a bright lime accent (`#D7FF36`) for selected sport filters and primary actions. Live fixtures use a restrained warm outline so they are distinguishable without filling the card with warning colour. The typography uses a clear system sans-serif stack with compact, high-weight labels and readable score and fixture text.
-
-Match cards open a dedicated match-detail screen with the event, teams, date, venue and status. The public homepage is organised around a match centre: sport filters, a live-now section when fixtures are genuinely marked live by the event team, and Yesterday / Today / Upcoming / Results / Live tabs. Match cards use actual participant names, event names, published scores, schedules and venue information from the API. No live match or score is fabricated. The same visual language is used in event pages and the authenticated management portal. Primary controls use lime with dark text; secondary controls use graphite surfaces and subtle borders.
-
-On phones, the interface uses horizontally scrollable sport and date tabs, compact match cards, a dedicated match-detail screen and a floating bottom navigation bar. On tablets and desktops, cards expand into multi-column grids and the management portal uses a persistent sidebar and wider administration workspace.
-
-## Responsive application experience
-
-The frontend is an installable responsive web app (PWA). The public portal, event pages, login and management workspace share the dark match-centre visual system. Phone layouts use compact match cards, horizontally scrollable filters, touch-friendly controls and a floating bottom navigation bar. Tablet layouts adapt card and form grids. Desktop layouts use a persistent management sidebar and a wider workspace.
-
-The UI is designed to keep tournament information prominent: live and upcoming fixtures, schedules, published results, event standings and official announcements. It does not fabricate live status or unpublished scores.
+- Never commit `.env`, `.env.local`, database URLs, JWT secrets, or passwords.
+- Use a Neon **pooled** connection string for the Vercel-hosted FastAPI application. Use a **direct** connection string for the one-time schema bootstrap and administrative database commands.
+- Create events as drafts, configure page sections, add event staff, then publish when ready.
+- No preselected sport names or event fixtures are shipped in the production database.
+- The 12 houses are validated server-side for Inter-house fixture and performance entries.
+- Results are not public until approved and published.
+- Sport-specific tie-breaks and advanced scoring must be configured and tested against the department's final rules before relying on standings.
+- Vercel Functions are serverless. Do not add in-process background workers or assume local files persist between invocations.
+- Configure a Vercel Firewall rate-limit rule for `POST /api/auth/login` before inviting the full team; see the deployment guide.
+- Neon Free currently scales to zero after five idle minutes. Test wake-up behaviour during rehearsals and consider usage-based Launch with scale-to-zero disabled for the live event window.
+- Confirm Vercel plan eligibility: its current Hobby terms limit use to personal or non-commercial projects.
+- Test the production deployment with the event team before distributing the public URL.

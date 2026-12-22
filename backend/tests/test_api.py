@@ -3,10 +3,66 @@ if os.path.exists('test_sports_paradox.db'):
     os.remove('test_sports_paradox.db')
 os.environ["DATABASE_URL"] = "sqlite:///./test_sports_paradox.db"
 os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough-for-tests"
-os.environ["SEED_DEMO"] = "true"
+os.environ["SEED_DEMO"] = "false"
 
 from fastapi.testclient import TestClient
-from app.main import app
+from sqlalchemy import func, select
+from app.main import app, DEFAULT_PERMISSIONS
+from app.database import Base, SessionLocal, engine
+from app.schema import initialize_schema
+from app import models
+from app.security import hash_password
+import json
+
+# All sample records are test fixtures only. The application itself never seeds
+# events, sports, users, schedules, results or announcements.
+initialize_schema()
+with SessionLocal() as db:
+    assert db.scalar(select(func.count()).select_from(models.User)) == 0
+    assert db.scalar(select(func.count()).select_from(models.Event)) == 0
+    test_users = [
+        models.User(name="Test Core", email="core@sports.paradox", password_hash=hash_password("ParadoxCore2027!"), department_role="CORE"),
+        models.User(name="Test Deputy", email="deputy@sports.paradox", password_hash=hash_password("ParadoxDeputy2027!"), department_role="DEPUTY_CORE"),
+        models.User(name="Test Super Coordinator", email="super@sports.paradox", password_hash=hash_password("ParadoxSuper2027!"), department_role="SUPER_COORDINATOR"),
+        models.User(name="Test Coordinator", email="coordinator@sports.paradox", password_hash=hash_password("ParadoxCoord2027!"), department_role="COORDINATOR"),
+        models.User(name="Test Department Volunteer", email="volunteer@sports.paradox", password_hash=hash_password("ParadoxVolunteer2027!"), department_role="VOLUNTEER"),
+        models.User(name="Test Event Head", email="cricket.head@sports.paradox", password_hash=hash_password("CricketHead2027!")),
+        models.User(name="Test Event Deputy", email="cricket.deputy@sports.paradox", password_hash=hash_password("CricketDeputy2027!")),
+        models.User(name="Test Event Volunteer", email="cricket.volunteer@sports.paradox", password_hash=hash_password("CricketVolunteer2027!")),
+    ]
+    db.add_all(test_users)
+    db.flush()
+    test_events = [
+        models.Event(slug="cricket", name="Cricket", category="PHYSICAL_SPORT", sport_type="Cricket", competition_mode="INTER_HOUSE", tagline="Test fixture", description="Test-only event", published=True, status="PUBLISHED", page_config=json.dumps({"modules":["OVERVIEW","SCHEDULE","RESULTS","POINTS_TABLE"]}), scoring_config=json.dumps({"points_per_win":3,"points_per_draw":1})),
+        models.Event(slug="football", name="Football", category="PHYSICAL_SPORT", sport_type="Football", competition_mode="INTER_HOUSE", published=True, status="PUBLISHED", page_config=json.dumps({"modules":["OVERVIEW","SCHEDULE","RESULTS"]}), scoring_config="{}"),
+        models.Event(slug="badminton", name="Badminton", category="PHYSICAL_SPORT", sport_type="Badminton", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+        models.Event(slug="volleyball", name="Volleyball", category="PHYSICAL_SPORT", sport_type="Volleyball", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+        models.Event(slug="basketball", name="Basketball", category="PHYSICAL_SPORT", sport_type="Basketball", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+        models.Event(slug="chess", name="Chess", category="CHESS", sport_type="Chess", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+        models.Event(slug="kampus-run", name="Kampus Run", category="ATHLETICS", sport_type="Road Running", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+        models.Event(slug="athletics", name="Athletics", category="ATHLETICS", sport_type="Athletics", published=True, status="PUBLISHED", page_config="{}", scoring_config="{}"),
+    ]
+    db.add_all(test_events)
+    db.flush()
+    core, deputy, super_coord, coordinator, volunteer, event_head, event_deputy, event_volunteer = test_users
+    cricket, football, *_rest, kampus_run, athletics = test_events
+    assignments = [
+        (super_coord, cricket, "SUPER_COORDINATOR"),
+        (coordinator, cricket, "COORDINATOR"),
+        (volunteer, cricket, "VOLUNTEER"),
+        (event_head, cricket, "EVENT_HEAD"),
+        (event_deputy, cricket, "EVENT_DEPUTY_HEAD"),
+        (event_volunteer, cricket, "EVENT_VOLUNTEER"),
+    ]
+    for user, event, role in assignments:
+        db.add(models.EventAssignment(user_id=user.id, event_id=event.id, event_role=role, permissions=json.dumps(DEFAULT_PERMISSIONS[role])))
+    db.add_all([
+        models.Match(event_id=cricket.id, title="Test opening fixture", round_name="League", participant_a="Sundarbans", participant_b="Saranda", participant_a_house="Sundarbans", participant_b_house="Saranda", venue="Test venue", status="UPCOMING"),
+        models.Match(event_id=cricket.id, title="Test second fixture", round_name="League", participant_a="Nilgiri", participant_b="Nallamala", participant_a_house="Nilgiri", participant_b_house="Nallamala", venue="Test venue", status="UPCOMING"),
+    ])
+    db.add(models.CustomSection(event_id=cricket.id, title="Test format", section_type="RICH_TEXT", content="Test-only content", sort_order=10, visible=True))
+    db.add(models.Announcement(event_id=cricket.id, title="Test announcement", body="Test-only content", priority="NORMAL", published=True, created_by=core.id))
+    db.commit()
 
 client = TestClient(app)
 
@@ -14,6 +70,21 @@ def token(email, password):
     response = client.post('/api/auth/login', json={'email': email, 'password': password})
     assert response.status_code == 200, response.text
     return response.json()['access_token']
+
+
+
+def test_new_event_is_created_as_unpublished_draft_by_default():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    response = client.post('/api/admin/events', headers={'Authorization': f'Bearer {access}'}, json={
+        'name': 'Department-created competition',
+        'category': 'PHYSICAL_SPORT',
+        'sport_type': 'User-defined sport',
+    })
+    assert response.status_code == 200, response.text
+    event = response.json()
+    assert event['published'] is False
+    assert event['status'] == 'DRAFT'
+    assert client.get('/api/public/events').json()[-1]['name'] != event['name']
 
 def test_public_portal_does_not_require_login():
     response = client.get('/api/public/events')
@@ -431,3 +502,21 @@ def test_production_settings_require_postgres_and_disable_demo_seed():
     with pytest.raises(RuntimeError, match='SEED_DEMO'):
         validate_runtime_settings(Settings(**{**safe, 'seed_demo': True}, database_url='postgresql://user:pass@db/sports'))
     validate_runtime_settings(Settings(**safe, database_url='postgresql://user:pass@db/sports'))
+
+
+def test_vercel_environment_defaults_to_production_and_fails_closed():
+    import os
+    import subprocess
+    import sys
+
+    environment = dict(os.environ)
+    environment["VERCEL"] = "1"
+    environment.pop("APP_ENV", None)
+    environment["DATABASE_URL"] = "postgresql://user:pass@db.example.com/sports?sslmode=require"
+    environment["JWT_SECRET"] = "a-unique-secret-with-more-than-thirty-two-characters"
+    environment["CORS_ORIGINS"] = "https://sports.example.com"
+    result = subprocess.run(
+        [sys.executable, "-c", "from app.config import settings; print(settings.app_env)"],
+        env=environment, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == "production"

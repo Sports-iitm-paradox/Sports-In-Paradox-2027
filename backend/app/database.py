@@ -26,7 +26,7 @@ engine_options = {
 if not IS_SQLITE:
     # Keep the per-instance pool deliberately small. This works well with
     # Neon/PgBouncer pooled connection strings and prevents connection spikes.
-    engine_options.update(pool_size=3, max_overflow=2, pool_recycle=300, pool_use_lifo=True)
+    engine_options.update(pool_size=2, max_overflow=1, pool_recycle=300, pool_use_lifo=True, pool_timeout=10)
 
 engine = create_engine(DATABASE_URL, **engine_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
