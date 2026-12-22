@@ -1,3 +1,9 @@
+# Keep Python dependency manifests and the build verification script.
+!requirements.txt
+!pyproject.toml
+!verify_vercel_deps.py
+
+# Exclude development-only files.
 tests/
 .venv/
 __pycache__/

@@ -1,2 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sports-at-paradox-2027-api"
+version = "1.0.0"
+description = "Sports at Paradox 2027 API"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "fastapi==0.128.2",
+    "uvicorn[standard]==0.40.0",
+    "SQLAlchemy==2.0.50",
+    "pydantic==2.13.2",
+    "python-multipart==0.0.20",
+    "psycopg[binary]==3.3.10",
+    "python-dotenv==1.1.0",
+]
+
+[tool.uv]
+package = false
+
 [tool.vercel]
 entrypoint = "app.main:app"
+
+[tool.vercel.scripts]
+build = "python verify_vercel_deps.py"
