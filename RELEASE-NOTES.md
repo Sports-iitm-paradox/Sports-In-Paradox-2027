@@ -46,3 +46,12 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Fixture rows no longer repeat a house label beneath the participant name when both refer to the same house. Comparison is trimmed and case-insensitive to avoid false mismatches caused by whitespace or casing.
 - Public results suppress a result summary when it simply repeats both participant names and the already-visible numeric scoreline.
 - Distinct participant/team names and genuinely descriptive result summaries remain visible.
+
+
+## Public match display consistency
+
+- Added one shared, normalized house-affiliation check and applied it to the match centre, fixture list, and individual match page. A house is not repeated beneath a participant when the participant name is already that house (case, whitespace, punctuation, and Unicode-normalization differences are ignored).
+- Added a shared redundant-summary check so a score summary that merely repeats both participants and a numeric score is not shown below the scoreline.
+- Result submission no longer auto-generates a duplicate textual score summary when the structured score fields already contain the result.
+- Match-centre fixtures now use a single full-width column so one result does not sit in half of a wide desktop layout with an empty column beside it.
+- Backend test suite: 32 passed. Frontend production build could not be verified because dependency installation timed out in this environment; run the Vercel build after pushing.
