@@ -55,3 +55,15 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Result submission no longer auto-generates a duplicate textual score summary when the structured score fields already contain the result.
 - Match-centre fixtures now use a single full-width column so one result does not sit in half of a wide desktop layout with an empty column beside it.
 - Backend test suite: 32 passed. Frontend production build could not be verified because dependency installation timed out in this environment; run the Vercel build after pushing.
+
+
+## Match centre and live operations reliability update
+
+- Public match cards now use the full available content width instead of leaving a half-empty second grid column when only one fixture is present.
+- Match card typography and spacing are scaled for desktop while retaining a compact mobile layout.
+- Inter-house fixtures no longer render a second house-affiliation line beneath the house participant name, on either the match centre or match detail page.
+- Redundant result summaries that repeat both participant names and the numeric score are replaced with a concise full-time label.
+- Public event and match detail pages refresh when the browser tab becomes visible again, in addition to their periodic refresh.
+- The admin overview refreshes from the server every 15 seconds while visible, so event changes made by another authorised team member appear without a manual reload.
+- Event team assignments and the activity log now refresh automatically while their pages are open.
+- Existing last-known data remains visible if a background refresh temporarily fails.
