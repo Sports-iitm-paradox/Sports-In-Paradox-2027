@@ -521,8 +521,12 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
   const [busy,setBusy]=useState(false)
   const [showGenerator,setShowGenerator]=useState(false)
   const [generatorNames,setGeneratorNames]=useState('')
+  const [generatorVenue,setGeneratorVenue]=useState('')
+  const [generatorFirstMatchAt,setGeneratorFirstMatchAt]=useState('')
+  const [generatorInterval,setGeneratorInterval]=useState('60')
+  const [replaceDrafts,setReplaceDrafts]=useState(false)
   const [generatorFormat,setGeneratorFormat]=useState<'ROUND_ROBIN'|'SINGLE_ELIMINATION'>('ROUND_ROBIN')
-  const [generatorGroup,setGeneratorGroup]=useState('Overall')
+  const [generatorGroup,setGeneratorGroup]=useState('')
   const [draftRestoreAttempted,setDraftRestoreAttempted]=useState(false)
   const eventGroups=(event.page_config?.house_groups as {name:string;houses:string[]}[]|undefined)||[]
   const houseToGroup=new Map(eventGroups.flatMap(g=>g.houses.map(h=>[h,g.name] as [string,string])))
@@ -548,7 +552,21 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
       closeFixtureForm();await refresh()
     }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
-  async function generateFixtures(e:FormEvent){e.preventDefault();const participants=generatorNames.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);if(participants.length<2){setError('Enter at least two participants.');return}setBusy(true);setError('');try{const path=generatorFormat==='ROUND_ROBIN'?`/admin/events/${event.id}/generate/round-robin`:`/admin/events/${event.id}/generate/single-elimination`;const payload=generatorFormat==='ROUND_ROBIN'?{participants,group_name:generatorGroup}:{participants};await post(path,payload);setShowGenerator(false);setGeneratorNames('');await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function generateFixtures(e:FormEvent){
+    e.preventDefault();setBusy(true);setError('')
+    const participants=generatorNames.split(/[\\n,;]+/).map(x=>x.trim()).filter(Boolean)
+    if(generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&!generatorGroup){setError('Select a configured group.');setBusy(false);return}
+    if(generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='OPEN'&&participants.length<2){setError('Enter at least two teams or participants.');setBusy(false);return}
+    if(generatorFormat==='SINGLE_ELIMINATION'&&participants.length<2){setError('Enter at least two participants.');setBusy(false);return}
+    if(!generatorVenue.trim()||!generatorFirstMatchAt){setError('Enter a venue and the first match date and time.');setBusy(false);return}
+    try{
+      const path=generatorFormat==='ROUND_ROBIN'?`/admin/events/${event.id}/generate/round-robin`:`/admin/events/${event.id}/generate/single-elimination`
+      const payload=generatorFormat==='ROUND_ROBIN'
+        ?{...(event.competition_mode==='OPEN'?{participants}:{}),group_name:generatorGroup,venue:generatorVenue,first_match_at:new Date(generatorFirstMatchAt).toISOString(),interval_minutes:Number(generatorInterval),replace_drafts:replaceDrafts}
+        :{participants,venue:generatorVenue,first_match_at:new Date(generatorFirstMatchAt).toISOString(),interval_minutes:Number(generatorInterval)}
+      await post(path,payload);setShowGenerator(false);setGeneratorNames('');setReplaceDrafts(false);await refresh()
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
   async function submitResult(e:FormEvent){e.preventDefault();if(!resultFor)return;setBusy(true);setError('');try{await postIdempotent(`/admin/matches/${resultFor.id}/submit-result`,{score:{side_a:resultForm.score_a,side_b:resultForm.score_b},result_summary:resultForm.result_summary.trim()||undefined,winner:resultForm.winner});setResultFor(null);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function resultAction(id:number,action:string){setBusy(true);setError('');try{await post(`/admin/matches/${id}/${action}-result`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function updateMatchStatus(id:number,status:string){setBusy(true);setError('');try{await patch(`/admin/matches/${id}`,{status});await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
@@ -558,7 +576,22 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
     <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Fixtures · {event.name}</span><h2>Schedule and results</h2></div>{permissions.manage_fixtures&&<button type="button" className="button button-dark" onClick={startCreate}><Plus size={15}/> Add fixture</button>}</div>
     <div className="fixture-summary"><span>{matches.length} fixtures</span><span>{matches.filter(m=>m.result_state==='SUBMITTED').length} results need review</span><span>{matches.filter(m=>m.result_state==='PUBLISHED').length} published</span></div>
     {permissions.manage_fixtures&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>{setShowGenerator(v=>!v);setShowForm(false)}}><Table2 size={15}/> Generate tournament fixtures</button></div>}
-    {showGenerator&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={generateFixtures}><h3>Generate tournament structure</h3><div className="form-grid"><label>Format<select value={generatorFormat} onChange={e=>setGeneratorFormat(e.target.value as 'ROUND_ROBIN'|'SINGLE_ELIMINATION')}><option value="ROUND_ROBIN">Round robin / league</option><option value="SINGLE_ELIMINATION">Single elimination / knockout</option></select></label>{generatorFormat==='ROUND_ROBIN'&&<label>Group / pool<input value={generatorGroup} onChange={e=>setGeneratorGroup(e.target.value)} placeholder="Overall or Group A"/></label>}<label className="span-2">Participants, one per line or comma-separated<textarea rows={5} required value={generatorNames} onChange={e=>setGeneratorNames(e.target.value)} placeholder={event.competition_mode==='INTER_HOUSE'?'Sundarbans, Saranda, Nilgiri…':'Team A, Team B, Team C…'}/></label></div><p className="helper-copy">Round robin creates every pairing once. Knockout creates a seeded single-elimination bracket and advances winners after publication. Knockout fields must contain 2, 4, 8, 16, 32 or 64 participants. Existing fixtures must be cleared before bracket generation.</p><div className="button-row"><button type="submit" className="button button-dark" disabled={busy}>{busy?'Generating…':'Generate fixtures'} <Check size={15}/></button><button type="button" className="button button-light" onClick={()=>setShowGenerator(false)}>Cancel</button></div></form>}
+    {showGenerator&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={generateFixtures}>
+      <h3>Generate tournament fixtures</h3>
+      <p className="helper-copy">Single round-robin means every house in the selected group plays every other house exactly once. No return fixtures are created.</p>
+      <div className="form-grid">
+        <label>Format<select value={generatorFormat} onChange={e=>setGeneratorFormat(e.target.value as 'ROUND_ROBIN'|'SINGLE_ELIMINATION')}><option value="ROUND_ROBIN">Single round-robin (once per opponent)</option><option value="SINGLE_ELIMINATION">Single elimination / knockout</option></select></label>
+        {generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&<label>Group<select required value={generatorGroup} onChange={e=>setGeneratorGroup(e.target.value)}><option value="">Select group</option>{eventGroups.map(g=><option key={g.name} value={g.name}>{g.name} · {g.houses.length} houses</option>)}</select></label>}
+        {generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&<div className="span-2 callout-note"><b>Participants loaded automatically:</b> {(eventGroups.find(g=>g.name===generatorGroup)?.houses||[]).join(' · ')||'Select a group to preview its assigned houses.'}</div>}
+        {(generatorFormat==='SINGLE_ELIMINATION'||event.competition_mode==='OPEN')&&<label className="span-2">Participants, one per line or comma-separated<textarea rows={4} required value={generatorNames} onChange={e=>setGeneratorNames(e.target.value)} placeholder="Team A, Team B, Team C…"/></label>}
+        <label>Venue<input required value={generatorVenue} onChange={e=>setGeneratorVenue(e.target.value)} placeholder="e.g. Main Football Ground"/></label>
+        <label>First match date and time<input required type="datetime-local" value={generatorFirstMatchAt} onChange={e=>setGeneratorFirstMatchAt(e.target.value)}/></label>
+        <label>Minutes between matches<input type="number" min="5" max="1440" step="5" value={generatorInterval} onChange={e=>setGeneratorInterval(e.target.value)}/></label>
+        {generatorFormat==='ROUND_ROBIN'&&<label className="toggle-label">Replace existing draft fixtures<input type="checkbox" checked={replaceDrafts} onChange={e=>setReplaceDrafts(e.target.checked)}/><span className="toggle-ui"/></label>}
+      </div>
+      <p className="helper-copy">The system schedules fixtures sequentially from the start time using the selected interval and venue. It will not overwrite any group containing submitted, approved or published results.</p>
+      <div className="button-row"><button type="submit" className="button button-dark" disabled={busy}>{busy?'Generating…':'Generate fixtures'} <Check size={15}/></button><button type="button" className="button button-light" onClick={()=>setShowGenerator(false)}>Cancel</button></div>
+    </form>}
     {showForm&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={saveFixture}>
       <h3>{editingId!==null?'Edit fixture':'New fixture'}</h3>
       <div className="form-grid">

@@ -12,7 +12,7 @@ The following 12 house names are built in as selectable values for Inter-house c
 2. Saranda
 3. Nilgiri
 4. Nallamala
-5. Pichavram
+5. Pichavaram
 6. Bandipur
 7. Wayanad
 8. Namdapha

@@ -116,3 +116,14 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Frontend TSX/TS source parses successfully. A full frontend type-check/build was not possible because React/Vite dependencies could not be installed in this environment; confirm with the Vercel build before production deployment.
 - The current SSE feed polls the durable outbox from serverless instances. It provides push-triggered refresh and reconnect recovery, but it is not a measured 1,000+ viewer fan-out solution. A managed pub/sub/realtime layer and a production load test remain required before claiming that concurrency level.
 - Non-power-of-two knockout byes, double elimination, automatic group-to-knockout qualification and sport-specific tie-breaks are not yet automated.
+
+
+## Tournament fixture workflow correction
+
+- Corrected the official house spelling to **Pichavaram** across the public and admin interfaces.
+- Legacy `Pichavram` values are accepted as input aliases but canonicalised to `Pichavaram`; the schema initializer also normalises stored match affiliations, performance affiliations and configured house-group JSON.
+- Inter-house single round-robin generation now derives participants directly from the selected saved group. Coordinators do not re-enter house names.
+- The generator creates each unordered pair exactly once, with `n × (n − 1) / 2` fixtures.
+- Venue, first-match date/time and the interval between fixtures are explicit schedule inputs.
+- Existing draft fixtures in the selected group require an explicit replacement confirmation. Submitted, approved or published results are never overwritten.
+- Added API coverage for group-based generation, unique pairings, schedule fields and replacement protection.

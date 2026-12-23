@@ -47,7 +47,7 @@ The API uses assignment permission lists. The table describes defaults, not hard
 
 ## Official houses and competition format
 
-The official house catalogue is fixed to these 12 entries: Sundarbans, Saranda, Nilgiri, Nallamala, Pichavram, Bandipur, Wayanad, Namdapha, Gir, Kaziranga, Corbett and Kanha. The unauthenticated `GET /api/public/houses` endpoint exposes the canonical list to the public interface.
+The official house catalogue is fixed to these 12 entries: Sundarbans, Saranda, Nilgiri, Nallamala, Pichavaram, Bandipur, Wayanad, Namdapha, Gir, Kaziranga, Corbett and Kanha. The unauthenticated `GET /api/public/houses` endpoint exposes the canonical list to the public interface.
 
 Every event is configured as either `INTER_HOUSE` or `OPEN`. Inter-house fixtures must associate each side with two different official houses. The participant label remains independent, so a fixture can show player/pair/team names while retaining the correct house affiliation for public display and event-wise standings. Open fixtures use free-form participant labels; house affiliation is optional. Existing fixtures can be edited to add affiliations before changing an event from Open to Inter-house. Inter-house athletics performances require a valid house affiliation; category rankings remain performance-based unless the department later defines a house-points scoring rule.
 
