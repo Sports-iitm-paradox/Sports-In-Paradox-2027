@@ -38,6 +38,7 @@ class Event(Base):
     matches: Mapped[list["Match"]] = relationship(back_populates="event", cascade="all, delete-orphan")
     announcements: Mapped[list["Announcement"]] = relationship(back_populates="event", cascade="all, delete-orphan")
     sections: Mapped[list["CustomSection"]] = relationship(back_populates="event", cascade="all, delete-orphan")
+    page_content: Mapped[list["EventPageContent"]] = relationship(cascade="all, delete-orphan")
     assignments: Mapped[list["EventAssignment"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
 class EventAssignment(Base):
@@ -127,5 +128,22 @@ class PerformanceResult(Base):
     result_state: Mapped[str] = mapped_column(String(30), default="SUBMITTED")
     submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class EventPageContent(Base):
+    """Structured, persistent content records for event-page modules."""
+    __tablename__ = "event_page_content"
+    __table_args__ = (Index("ix_event_page_content_event_kind", "event_id", "kind", "sort_order"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    visible: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)

@@ -194,6 +194,28 @@ class SectionPatch(BaseModel):
     sort_order: int | None = None
     visible: bool | None = None
 
+
+PAGE_CONTENT_KINDS = {"CATEGORIES", "ROUTE", "GALLERY", "VENUES", "PARTICIPANTS"}
+class PageContentIn(BaseModel):
+    kind: str
+    title: str = Field(min_length=1, max_length=180)
+    description: str = ""
+    url: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    sort_order: int = 0
+    visible: bool = True
+
+class PageContentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    description: str | None = None
+    url: str | None = None
+    metadata: dict[str, Any] | None = None
+    sort_order: int | None = None
+    visible: bool | None = None
+
+def serialize_page_content(item: models.EventPageContent):
+    return {"id": item.id, "event_id": item.event_id, "kind": item.kind, "title": item.title, "description": item.description, "url": item.url, "metadata": _json(item.metadata_json, {}), "sort_order": item.sort_order, "visible": item.visible, "updated_at": item.updated_at.isoformat() if item.updated_at else None}
+
 # ----- Serialization and access control -----
 def _json(s: str | None, default):
     try: return json.loads(s or "")
@@ -210,7 +232,8 @@ def serialize_event(event: models.Event, include_private: bool = False):
               "tagline": event.tagline, "description": event.description, "banner_url": event.banner_url, "accent": event.accent,
               "status": event.status, "published": event.published, "page_config": cfg, "scoring_config": scoring,
               "sections": [{"id": s.id, "title": s.title, "section_type": s.section_type, "content": s.content, "sort_order": s.sort_order, "visible": s.visible}
-                           for s in sorted(event.sections, key=lambda x: x.sort_order) if include_private or s.visible]}
+                           for s in sorted(event.sections, key=lambda x: x.sort_order) if include_private or s.visible],
+              "page_content": [serialize_page_content(item) for item in sorted(event.page_content, key=lambda x: (x.kind, x.sort_order, x.id)) if include_private or item.visible]}
     return result
 
 def serialize_match(m: models.Match, public: bool = False):
@@ -539,6 +562,43 @@ def delete_section(section_id: int, user: models.User = Depends(current_user), d
     require_event_permission(user, section.event_id, "manage_sections", db)
     log_action(db, user, "SECTION_DELETED", "SECTION", section.id, section.event_id); db.delete(section); db.commit()
     return {"ok": True}
+
+# ----- Structured event page content -----
+@app.post("/api/admin/events/{event_id}/page-content")
+def create_page_content(event_id: int, payload: PageContentIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_event_permission(user, event_id, "manage_sections", db)
+    kind = payload.kind.strip().upper()
+    if kind not in PAGE_CONTENT_KINDS:
+        raise HTTPException(422, f"Unsupported event page content type: {kind}")
+    data = payload.model_dump(); data.pop("metadata"); data["kind"] = kind
+    item = models.EventPageContent(event_id=event_id, metadata_json=json.dumps(payload.metadata), **data)
+    db.add(item)
+    event = db.get(models.Event, event_id)
+    cfg = _json(event.page_config, {})
+    modules = list(dict.fromkeys(cfg.get("modules", [])))
+    module = "RULES" if kind == "RULES" else kind
+    if module not in modules: modules.append(module)
+    cfg["modules"] = modules
+    event.page_config = json.dumps(cfg)
+    db.flush(); log_action(db, user, "PAGE_CONTENT_CREATED", kind, item.id, event_id); db.commit(); db.refresh(item)
+    return serialize_page_content(item)
+
+@app.patch("/api/admin/page-content/{content_id}")
+def patch_page_content(content_id: int, payload: PageContentPatch, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(models.EventPageContent, content_id)
+    if not item: raise HTTPException(404, "Event page content not found")
+    require_event_permission(user, item.event_id, "manage_sections", db)
+    changes = payload.model_dump(exclude_unset=True)
+    for key, value in changes.items(): setattr(item, "metadata_json" if key == "metadata" else key, json.dumps(value) if key == "metadata" else value)
+    log_action(db, user, "PAGE_CONTENT_UPDATED", item.kind, item.id, item.event_id, {"fields": list(changes)})
+    db.commit(); db.refresh(item); return serialize_page_content(item)
+
+@app.delete("/api/admin/page-content/{content_id}")
+def delete_page_content(content_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(models.EventPageContent, content_id)
+    if not item: raise HTTPException(404, "Event page content not found")
+    require_event_permission(user, item.event_id, "manage_sections", db)
+    log_action(db, user, "PAGE_CONTENT_DELETED", item.kind, item.id, item.event_id); db.delete(item); db.commit(); return {"ok": True}
 
 # ----- Fixture and result management -----
 @app.get("/api/admin/events/{event_id}/matches")

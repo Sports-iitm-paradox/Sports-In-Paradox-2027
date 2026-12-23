@@ -67,3 +67,13 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - The admin overview refreshes from the server every 15 seconds while visible, so event changes made by another authorised team member appear without a manual reload.
 - Event team assignments and the activity log now refresh automatically while their pages are open.
 - Existing last-known data remains visible if a background refresh temporarily fails.
+
+## Structured event page content and module cleanup
+
+- Removed duplicate public module choices for Standings (alias of Points table) and Draws/Pairings (schedule/fixture views). Existing saved aliases are normalized on public event pages to prevent duplicate navigation entries.
+- Added the persistent `event_page_content` database table for event-scoped category, route, gallery, venue and participant entries.
+- Added authenticated create, edit, visibility-toggle and delete API endpoints for structured event content. Every record is scoped to its event and protected by the existing `manage_sections` permission.
+- Added dedicated management controls in Page content for the structured content types, with edit-in-place fields, visibility controls and deletion.
+- Structured entries are returned with event data and rendered in their corresponding public page modules. Adding the first entry automatically enables its module.
+- The existing dedicated rulebook editor remains the sole Rules editor. Legacy custom information blocks remain readable/editable for compatibility, but are no longer the primary workflow for section content.
+- Database setup: run `python -m app.cli init-db` from the backend directory against the production Neon database before deploying. The command creates the new table without deleting existing data.

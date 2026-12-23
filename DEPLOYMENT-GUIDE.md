@@ -328,3 +328,13 @@ For the separate backend Vercel project, open **Settings → Build and Deploymen
 - Confirm `requirements.txt`, `pyproject.toml`, `.python-version`, `vercel.json`, and `verify_vercel_deps.py` are present inside the backend project root in the GitHub commit.
 
 After changing settings, redeploy without using the previous build cache for the first diagnostic deployment. In the build log, look for Python dependency installation and the `[vercel-build-check]` lines. If the build fails at `verify_vercel_deps.py`, the error now identifies the exact missing package. If the runtime still reports `No module named fastapi`, the backend Vercel project is almost certainly pointed at the wrong Root Directory or an Install/Build override is preventing Python dependency discovery.
+
+### Apply the structured event-page content schema update
+
+From the backend directory, with the production Neon `DATABASE_URL` configured in the environment, run:
+
+```bash
+python -m app.cli init-db
+```
+
+This creates the `event_page_content` table if it does not exist. It does not clear or rewrite existing events, fixtures, results, users, or announcements. Deploy the updated frontend and API only after this schema command succeeds.
