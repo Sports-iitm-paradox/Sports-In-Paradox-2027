@@ -153,10 +153,3 @@ For the separate backend Vercel project, set Root Directory to `backend`. Keep t
 ### Vercel Python dependency build check
 
 The backend declares the same pinned dependencies in `requirements.txt` and `pyproject.toml`. Vercel runs `verify_vercel_deps.py` after dependency installation to ensure required modules and `app.main:app` are importable. For the backend Vercel project, set Root Directory to `backend` and leave custom Install/Build Command overrides unset. See `DEPLOYMENT-GUIDE.md` if you see `ModuleNotFoundError: No module named fastapi`.
-
-
-## Reliability and tournament operations
-
-The platform includes a durable SSE change feed for public refresh signals, an operational command-centre API and dashboard, round-robin and single-elimination fixture generation, knockout winner advancement, paginated fixture retrieval, and idempotency protection for result submission. See [`docs/TOURNAMENT-OPERATIONS-UPGRADE.md`](docs/TOURNAMENT-OPERATIONS-UPGRADE.md) for endpoint details and production caveats.
-
-**Capacity note:** this is not a certification for thousands of simultaneous viewers. The current SSE feed polls the durable outbox from Vercel function instances. Before the live tournament, move fan-out to a managed pub/sub/realtime service and run concurrency, soak, reconnect, database-pool and failure-injection tests against the production deployment.

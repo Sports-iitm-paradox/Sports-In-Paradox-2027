@@ -298,42 +298,6 @@ def test_public_houses_list_is_the_official_twelve():
     ]
 
 
-
-def test_group_single_round_robin_uses_configured_houses_and_schedules_each_pair_once():
-    core = token('core@sports.paradox', 'ParadoxCore2027!')
-    headers = {'Authorization': f'Bearer {core}'}
-    created = client.post('/api/admin/events', headers=headers, json={
-        'name': 'Group C Fixture Test', 'category': 'PHYSICAL_SPORT',
-        'sport_type': 'Football', 'competition_mode': 'INTER_HOUSE',
-        'page_config': {'modules': ['OVERVIEW', 'SCHEDULE'], 'house_groups': [
-            {'name': 'Group C', 'houses': ['Sundarbans', 'Pichavram', 'Nilgiri', 'Saranda']}
-        ]},
-    })
-    assert created.status_code == 200, created.text
-    event_id = created.json()['id']
-    generated = client.post(f'/api/admin/events/{event_id}/generate/round-robin', headers=headers, json={
-        'group_name': 'Group C', 'venue': 'Main Ground',
-        'first_match_at': '2027-01-23T09:00:00+05:30', 'interval_minutes': 60,
-    })
-    assert generated.status_code == 200, generated.text
-    body = generated.json()
-    assert body['created'] == 6
-    assert body['group_name'] == 'Group C'
-    assert all(row['venue'] == 'Main Ground' and row['scheduled_at'] for row in body['matches'])
-    pairs = {frozenset((row['participant_a'], row['participant_b'])) for row in body['matches']}
-    assert len(pairs) == 6
-    assert any('Pichavaram' in pair for pair in pairs)
-    assert len({row['scheduled_at'] for row in body['matches']}) == 6
-
-    # A second generation cannot silently overwrite existing draft fixtures.
-    blocked = client.post(f'/api/admin/events/{event_id}/generate/round-robin', headers=headers, json={
-        'group_name': 'Group C', 'venue': 'Main Ground',
-        'first_match_at': '2027-01-23T09:00:00+05:30', 'interval_minutes': 60,
-    })
-    assert blocked.status_code == 409
-    assert blocked.json()['detail']['requires_replace_confirmation'] is True
-
-
 def test_inter_house_event_requires_two_distinct_official_houses():
     core = token('core@sports.paradox', 'ParadoxCore2027!')
     headers = {'Authorization': f'Bearer {core}'}
@@ -696,7 +660,7 @@ def test_round_robin_generation_creates_expected_fixture_count():
     response = client.post(
         f'/api/admin/events/{event_id}/generate/round-robin',
         headers={'Authorization': f'Bearer {access}'},
-        json={'participants': ['Alpha', 'Bravo', 'Charlie', 'Delta'], 'group_name': 'Group A', 'venue': 'Test Court', 'first_match_at': '2027-01-23T09:00:00+05:30'},
+        json={'participants': ['Alpha', 'Bravo', 'Charlie', 'Delta'], 'group_name': 'Group A'},
     )
     assert response.status_code == 200, response.text
     assert response.json()['created'] == 6

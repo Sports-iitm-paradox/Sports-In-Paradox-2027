@@ -66,13 +66,14 @@ HOUSE_NAMES = [
     "Wayanad", "Namdapha", "Gir", "Kaziranga", "Corbett", "Kanha",
 ]
 HOUSE_LOOKUP = {name.casefold(): name for name in HOUSE_NAMES}
-# Historical typo accepted as input only; canonical value is always Pichavaram.
-HOUSE_LOOKUP["pichavram"] = "Pichavaram"
 
 def canonical_house_name(value: str | None) -> str | None:
     if not value or not value.strip():
         return None
-    return HOUSE_LOOKUP.get(value.strip().casefold())
+    cleaned = value.strip().casefold()
+    if cleaned == "pichavram":  # Backward-compatible alias for legacy records/forms.
+        return "Pichavaram"
+    return HOUSE_LOOKUP.get(cleaned)
 DEFAULT_PERMISSIONS = {
     "SUPER_COORDINATOR": ["view", "edit_content", "manage_fixtures", "submit_results", "approve_results", "publish", "manage_announcements", "manage_sections", "manage_event_team"],
     "COORDINATOR": ["view", "edit_content", "manage_fixtures", "submit_results", "manage_announcements", "manage_sections"],
@@ -674,11 +675,11 @@ def delete_page_content(content_id: int, user: models.User = Depends(current_use
 
 # ----- Fixture and result management -----
 class RoundRobinIn(BaseModel):
-    participants: list[str] | None = Field(default=None, min_length=2, max_length=64)
+    participants: list[str] = Field(min_length=2, max_length=64)
     group_name: str = "Overall"
-    round_name: str = "Group stage"
-    venue: str = Field(min_length=2, max_length=180)
-    first_match_at: datetime
+    round_name: str = "League"
+    venue: str = "To be announced"
+    first_match_at: datetime | None = None
     interval_minutes: int = Field(default=60, ge=5, le=1440)
     replace_drafts: bool = False
 
@@ -727,90 +728,38 @@ def generate_single_elimination(event_id: int, payload: KnockoutIn, user: models
 
 @app.post("/api/admin/events/{event_id}/generate/round-robin")
 def generate_round_robin(event_id: int, payload: RoundRobinIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    """Generate a single round-robin: every pair meets exactly once."""
     require_event_permission(user, event_id, "manage_fixtures", db)
     event = db.get(models.Event, event_id)
-    if not event:
-        raise HTTPException(404, "Event not found")
-    if not payload.venue.strip():
-        raise HTTPException(422, "Enter a valid venue name.")
-
-    if event.competition_mode == "INTER_HOUSE":
-        config = json.loads(event.page_config or "{}")
-        groups = config.get("house_groups", [])
-        selected = next((g for g in groups if str(g.get("name", "")).casefold() == payload.group_name.strip().casefold()), None)
-        if selected is None:
-            available = [str(g.get("name", "")) for g in groups]
-            raise HTTPException(422, detail={"message": "Select a configured group. Its houses are loaded automatically.", "available_groups": available})
-        raw_houses = selected.get("houses", [])
-        participants = [canonical_house_name(str(h)) for h in raw_houses]
-        if any(not house for house in participants):
-            raise HTTPException(422, f"{payload.group_name} contains an unrecognised house. Correct the group assignments before generating fixtures.")
-        participants = [house for house in participants if house]
-        if len(participants) < 2:
-            raise HTTPException(422, f"{payload.group_name} needs at least two assigned houses before fixtures can be generated.")
-        if len({house.casefold() for house in participants}) != len(participants):
-            raise HTTPException(422, f"{payload.group_name} contains duplicate house assignments.")
-    else:
-        participants = [p.strip() for p in (payload.participants or []) if p and p.strip()]
-        if len(participants) < 2:
-            raise HTTPException(422, "Add at least two teams or participants.")
-
+    if not event: raise HTTPException(404, "Event not found")
+    participants = [p.strip() for p in payload.participants if p and p.strip()]
     if len(participants) != len(set(p.casefold() for p in participants)):
-        raise HTTPException(422, "Participant names must be unique.")
-
-    existing = db.scalars(select(models.Match).where(
-        models.Match.event_id == event_id,
-        models.Match.group_name == payload.group_name
-    )).all()
-    if any(row.result_state != "NONE" for row in existing):
-        raise HTTPException(409, "This group already has submitted or published results. Existing tournament records cannot be replaced.")
-    drafts = [row for row in existing if row.result_state == "NONE"]
+        raise HTTPException(422, "Participant names must be unique")
+    if event.competition_mode == "INTER_HOUSE":
+        canonical = [canonical_house_name(p) for p in participants]
+        if any(not p for p in canonical): raise HTTPException(422, "Inter-house fixtures must use the official house names")
+        if len(set(canonical)) != len(canonical): raise HTTPException(422, "Each house can appear only once")
+        participants = canonical
+    existing = db.scalars(select(models.Match).where(models.Match.event_id == event_id, models.Match.result_state != "NONE")).all()
+    if existing: raise HTTPException(409, "Fixtures with submitted or published results exist. Generation would risk changing tournament records.")
+    drafts = db.scalars(select(models.Match).where(models.Match.event_id == event_id, models.Match.result_state == "NONE")).all()
     if drafts and not payload.replace_drafts:
-        raise HTTPException(409, detail={
-            "message": f"{len(drafts)} draft fixtures already exist in {payload.group_name}. Confirm replacement to regenerate this group.",
-            "draft_count": len(drafts),
-            "requires_replace_confirmation": True,
-        })
-    for row in drafts:
-        db.delete(row)
-    db.flush()
-
-    # One-pass circle method: every pair appears exactly once.
+        raise HTTPException(409, "Draft fixtures already exist. Enable replace_drafts to replace them, or remove the existing drafts first.")
+    if payload.replace_drafts:
+        for row in drafts: db.delete(row)
+    # Circle method supports odd and even participant counts. A BYE is implicit.
     rotation = participants[:] + ([None] if len(participants) % 2 else [])
-    n = len(rotation)
-    rounds = n - 1
-    created = []
-    for round_index in range(rounds):
-        for pair_index in range(n // 2):
-            a, b = rotation[pair_index], rotation[n - 1 - pair_index]
-            if a is None or b is None:
-                continue
-            scheduled = payload.first_match_at + __import__("datetime").timedelta(minutes=payload.interval_minutes * len(created))
-            match = models.Match(
-                event_id=event_id, title=f"{a} vs {b}",
-                round_name=f"{payload.round_name} {round_index + 1}",
-                group_name=payload.group_name, participant_a=a, participant_b=b,
-                participant_a_house=a if event.competition_mode == "INTER_HOUSE" else "",
-                participant_b_house=b if event.competition_mode == "INTER_HOUSE" else "",
-                venue=payload.venue.strip(), scheduled_at=scheduled, status="UPCOMING",
-            )
-            db.add(match)
-            created.append(match)
+    n = len(rotation); rounds = n - 1; half = n // 2; created = []
+    for r in range(rounds):
+        for i in range(half):
+            a, b = rotation[i], rotation[n - 1 - i]
+            if a is None or b is None: continue
+            scheduled = payload.first_match_at + __import__("datetime").timedelta(minutes=payload.interval_minutes * len(created)) if payload.first_match_at else None
+            match = models.Match(event_id=event_id, title=f"{a} vs {b}", round_name=f"{payload.round_name} {r+1}", group_name=payload.group_name, participant_a=a, participant_b=b, participant_a_house=a if event.competition_mode == "INTER_HOUSE" else "", participant_b_house=b if event.competition_mode == "INTER_HOUSE" else "", venue=payload.venue, scheduled_at=scheduled, status="UPCOMING")
+            db.add(match); created.append(match)
         rotation = [rotation[0], rotation[-1], *rotation[1:-1]]
-
-    expected = len(participants) * (len(participants) - 1) // 2
-    if len(created) != expected:
-        raise HTTPException(500, "Fixture generation did not produce the expected number of unique pairings.")
-    log_action(db, user, "SINGLE_ROUND_ROBIN_GENERATED", "EVENT", event_id, event_id, {
-        "group": payload.group_name, "fixtures_created": len(created),
-        "participants": participants, "venue": payload.venue,
-        "first_match_at": payload.first_match_at.isoformat(),
-        "interval_minutes": payload.interval_minutes,
-    })
+    log_action(db, user, "ROUND_ROBIN_GENERATED", "EVENT", event_id, event_id, {"fixtures_created": len(created), "participants": participants})
     db.commit()
-    return {"created": len(created), "rounds": rounds, "group_name": payload.group_name,
-            "participants": participants, "matches": [serialize_match(m) for m in created]}
+    return {"created": len(created), "matches": [serialize_match(m) for m in created]}
 
 @app.get("/api/admin/events/{event_id}/matches")
 def admin_matches(event_id: int, limit: int = 100, offset: int = 0, user: models.User = Depends(current_user), db: Session = Depends(get_db)):

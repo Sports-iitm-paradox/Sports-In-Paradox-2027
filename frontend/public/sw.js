@@ -1,4 +1,4 @@
-const CACHE_NAME = 'paradox-sports-shell-v4';
+const CACHE_NAME = 'paradox-sports-shell-v5';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

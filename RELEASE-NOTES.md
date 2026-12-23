@@ -99,31 +99,18 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Backend test suite: 32 passed.
 - Frontend production build was not verified in this environment because dependency installation timed out. Run `npm install --no-audit --no-fund` and `npm run build` in the frontend directory or confirm the Vercel deployment build before promoting this archive.
 
-## Production-scale tournament operations foundation
 
-- Added a durable `platform_events` outbox. Domain mutations logged through the audit helper commit their change signal in the same transaction.
-- Added a public Server-Sent Events endpoint with `Last-Event-ID` resume support, bounded 25-second connections and automatic browser reconnection. Public and administrative views now refetch relevant data on server-side change signals while retaining periodic refresh as a fallback.
-- Added an operational Command Centre with live matches, pending match and athletics results, draft announcements and venue/time conflict detection.
-- Added round-robin fixture generation using the circle method, including odd participant counts and Inter-house validation.
-- Added single-elimination bracket generation for power-of-two fields from 2 to 64 entrants. Publishing a verified winner advances that participant into the next round.
-- Added idempotency-key protection to result submission and rejection of duplicate submissions while a result is already in review or published.
-- Result-entry forms now preserve unsent drafts in per-tab session storage and restore them after a reload.
-- Added pagination parameters to admin fixture retrieval and query indexes for match queues, public announcements and audit history.
-- Added a k6 public API load-test profile and deployment instructions for schema initialization and production validation.
+## Student Hub and product foundation release
 
-### Validation and limitations
-- Backend test suite: 36 passed, including round-robin generation, knockout winner advancement, command-centre access and result idempotency.
-- Frontend TSX/TS source parses successfully. A full frontend type-check/build was not possible because React/Vite dependencies could not be installed in this environment; confirm with the Vercel build before production deployment.
-- The current SSE feed polls the durable outbox from serverless instances. It provides push-triggered refresh and reconnect recovery, but it is not a measured 1,000+ viewer fan-out solution. A managed pub/sub/realtime layer and a production load test remain required before claiming that concurrency level.
-- Non-power-of-two knockout byes, double elimination, automatic group-to-knockout qualification and sport-specific tie-breaks are not yet automated.
+### Implemented in this release
+- Expanded the public portal search to search published events, fixtures, participant/house names, venues, rounds and published announcements from the already-loaded public dataset.
+- Added announcement feed filters for all, urgent and general (non-urgent) notices.
+- Added an iCalendar (`.ics`) export action to each scheduled match detail page.
+- Added a clearly labelled offline/cached-data state to the public homepage.
+- Added a bounded, public-GET-only local cache for event, fixture, announcement and event-detail responses. Authenticated and admin responses are never cached. Cached data is labelled as potentially stale.
+- Retained the PWA shell cache and bumped its version so updated static assets are fetched after deployment.
+- Canonicalised Pichavaram in frontend and backend official house catalogues, while retaining `Pichavram` as a backward-compatible input alias.
+- Added a forward schema initialisation update to normalise historic Pichavram values in match affiliations, performance affiliations and event group configuration.
 
-
-## Tournament fixture workflow correction
-
-- Corrected the official house spelling to **Pichavaram** across the public and admin interfaces.
-- Legacy `Pichavram` values are accepted as input aliases but canonicalised to `Pichavaram`; the schema initializer also normalises stored match affiliations, performance affiliations and configured house-group JSON.
-- Inter-house single round-robin generation now derives participants directly from the selected saved group. Coordinators do not re-enter house names.
-- The generator creates each unordered pair exactly once, with `n × (n − 1) / 2` fixtures.
-- Venue, first-match date/time and the interval between fixtures are explicit schedule inputs.
-- Existing draft fixtures in the selected group require an explicit replacement confirmation. Submitted, approved or published results are never overwritten.
-- Added API coverage for group-based generation, unique pairings, schedule fields and replacement protection.
+### Explicitly not included yet
+This is a foundation release, not the complete multi-phase product roadmap. It does not yet provide server-side Web Push subscriptions, student accounts and cloud-synchronised preferences, full notification targeting, an operations task system, bulk fixture operations, complete configurable tournament automation, Redis-based distributed event fan-out, or an independently verified penetration-test result. These require additional backend models, services, deployment infrastructure and testing and must not be represented as already delivered.

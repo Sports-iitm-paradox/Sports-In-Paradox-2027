@@ -50,7 +50,7 @@ def initialize_schema() -> None:
             connection.execute(text("ALTER TABLE matches ADD COLUMN next_match_id INTEGER NULL"))
         if "next_slot" not in match_columns:
             connection.execute(text("ALTER TABLE matches ADD COLUMN next_slot VARCHAR(1) NOT NULL DEFAULT ''"))
-        # Canonicalise the historic Pichavram typo in persisted tournament data.
+        # Canonicalise the historic house spelling without deleting or rebuilding records.
         connection.execute(text("UPDATE matches SET participant_a_house = 'Pichavaram' WHERE lower(trim(participant_a_house)) = 'pichavram'"))
         connection.execute(text("UPDATE matches SET participant_b_house = 'Pichavaram' WHERE lower(trim(participant_b_house)) = 'pichavram'"))
         connection.execute(text("UPDATE performance_results SET house_name = 'Pichavaram' WHERE lower(trim(house_name)) = 'pichavram'"))
