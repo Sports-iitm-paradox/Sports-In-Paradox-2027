@@ -77,3 +77,11 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Structured entries are returned with event data and rendered in their corresponding public page modules. Adding the first entry automatically enables its module.
 - The existing dedicated rulebook editor remains the sole Rules editor. Legacy custom information blocks remain readable/editable for compatibility, but are no longer the primary workflow for section content.
 - Database setup: run `python -m app.cli init-db` from the backend directory against the production Neon database before deploying. The command creates the new table without deleting existing data.
+
+
+## Public navigation and structured content TypeScript correction
+
+- Removed the unreachable `RULES` comparison from the structured content kind union. Rulebook links continue to render in the dedicated Rules section.
+- Public mobile bottom navigation uses React Router links for route navigation and buttons for in-page section scrolling, including when activated from a nested public page.
+- Added visible keyboard focus treatment and consistent tap targets for mobile navigation controls.
+- Added an always-available `Public portal` link to the admin top bar. It opens the public portal in the same session without signing the user out.

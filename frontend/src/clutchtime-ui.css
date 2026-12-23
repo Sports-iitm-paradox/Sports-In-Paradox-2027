@@ -874,3 +874,39 @@ input[type=color] { width: 52px !important; height: 36px !important; padding: 3p
 .structured-admin-edit .form-grid { gap:9px; }
 .structured-admin-edit input,.structured-admin-edit textarea { min-height:38px; font-size:12px; }
 .structured-admin-edit .custom-section-edit-actions { display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap; }
+
+
+/* Reliable mobile public navigation and an always-available admin/public switch. */
+.public-bottom-nav > button {
+  display: flex; min-width: 0; flex: 1; flex-direction: column;
+  align-items: center; justify-content: center; gap: 4px;
+  border: 0; background: transparent; color: inherit;
+  font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.public-bottom-nav > a, .public-bottom-nav > button { min-height: 48px; }
+.public-bottom-nav > a:focus-visible, .public-bottom-nav > button:focus-visible,
+.admin-public-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.admin-public-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; padding: 0 11px; border: 1px solid var(--line);
+  border-radius: 999px; color: var(--text); text-decoration: none;
+  font-size: 11px; font-weight: 650; white-space: nowrap;
+}
+.admin-public-link:hover { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 700px) {
+  .admin-public-link { min-height: 32px; padding: 0 8px; font-size: 10px; }
+  .admin-status { display: none !important; }
+  .topbar-right { gap: 7px !important; }
+}
+
+@media (max-width: 760px) {
+  .public-bottom-nav > button {
+    display: flex !important; min-width: 54px; min-height: 46px; flex: 1;
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 5px 4px !important; border: 0 !important;
+    border-radius: 999px !important; background: transparent !important;
+    color: var(--muted) !important; font-size: 8px !important;
+    font-weight: 650 !important;
+  }
+  .public-bottom-nav > button:active { background: var(--accent) !important; color: #10120b !important; }
+}
