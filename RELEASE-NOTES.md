@@ -127,3 +127,12 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Venue, first-match date/time and the interval between fixtures are explicit schedule inputs.
 - Existing draft fixtures in the selected group require an explicit replacement confirmation. Submitted, approved or published results are never overwritten.
 - Added API coverage for group-based generation, unique pairings, schedule fields and replacement protection.
+
+
+## Sidebar scroll correction
+
+- The management sidebar now has its own vertical scroll container on desktop and mobile.
+- The navigation list can scroll independently when the available viewport height is shorter than the full menu.
+- The season card, sign-out action, and public-portal link remain part of the sidebar and are reachable by scrolling.
+- Added a restrained scrollbar treatment consistent with the existing dark-and-gold interface.
+- No fixture, tournament-generation, database, migration, public-portal, or existing admin workflow files were replaced as part of this correction.
