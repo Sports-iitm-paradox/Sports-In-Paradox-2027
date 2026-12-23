@@ -85,3 +85,16 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 - Public mobile bottom navigation uses React Router links for route navigation and buttons for in-page section scrolling, including when activated from a nested public page.
 - Added visible keyboard focus treatment and consistent tap targets for mobile navigation controls.
 - Added an always-available `Public portal` link to the admin top bar. It opens the public portal in the same session without signing the user out.
+
+## Platform reliability and live-update improvements
+
+- API requests now have a 15-second timeout and return clearer network/timeout errors instead of leaving screens waiting indefinitely.
+- Safe GET requests retry once after transient network failures or gateway/service errors (502, 503, 504). Mutations are never automatically retried, avoiding accidental duplicate writes.
+- Successful create/update/delete actions broadcast a local data-change event. Public home, event pages, match pages, and the admin overview refresh immediately when relevant mutations complete, while their existing periodic and visibility refreshes remain as a fallback.
+- Expired authenticated sessions now trigger an explicit navigation back to team sign-in rather than leaving the admin interface in a stale state.
+- Added a persistent offline indicator so operators know when live updates cannot be received.
+- Bumped the service-worker shell cache version to invalidate the previous cached application shell after deployment.
+
+### Validation
+- Backend test suite: 32 passed.
+- Frontend production build was not verified in this environment because dependency installation timed out. Run `npm install --no-audit --no-fund` and `npm run build` in the frontend directory or confirm the Vercel deployment build before promoting this archive.

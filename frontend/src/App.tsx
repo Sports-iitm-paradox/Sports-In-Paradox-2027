@@ -28,14 +28,23 @@ const permissionOptions = [{id:'view',label:'View event'}, {id:'edit_content',la
 const rolePermissions:Record<string,string[]> = {SUPER_COORDINATOR:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],COORDINATOR:['view','edit_content','manage_fixtures','submit_results','manage_announcements','manage_sections'],VOLUNTEER:['view','submit_results'],EVENT_HEAD:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],EVENT_DEPUTY_HEAD:['view','edit_content','manage_fixtures','submit_results','approve_results','publish','manage_announcements','manage_sections','manage_event_team'],EVENT_VOLUNTEER:['view','submit_results']}
 
 function App() {
-  return <Routes>
+  return <>
+    <NetworkStatus/>
+    <Routes>
     <Route path="/" element={<PublicHome/>}/>
     <Route path="/events/:slug" element={<PublicEventPage/>}/>
     <Route path="/matches/:matchId" element={<PublicMatchPage/>}/>
     <Route path="/admin" element={<AdminLogin/>}/>
     <Route path="/manage/*" element={<AdminDashboard/>}/>
     <Route path="*" element={<NotFound/>}/>
-  </Routes>
+    </Routes>
+  </>
+}
+
+function NetworkStatus() {
+  const [online,setOnline]=useState(typeof navigator === 'undefined' ? true : navigator.onLine)
+  useEffect(()=>{const on=()=>setOnline(true);const off=()=>setOnline(false);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off)}},[])
+  return online ? null : <div className="network-status" role="status"><span/> You are offline. Live updates are paused until your connection returns.</div>
 }
 
 function PublicHeader() {
@@ -94,8 +103,10 @@ function PublicHome() {
       if (document.visibilityState === 'visible') void refresh(false)
     }, 20000)
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(false) }
+    const onDataChange = () => { if (document.visibilityState === 'visible') void refresh(false) }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+    window.addEventListener('sports:data-change', onDataChange)
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('sports:data-change', onDataChange) }
   },[])
   const sports = useMemo(()=>Array.from(new Set(events.map(e=>e.sport_type.trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b)),[events])
   const filteredEvents = useMemo(()=>events.filter(e=>`${e.name} ${e.sport_type} ${e.category}`.toLowerCase().includes(query.toLowerCase())&&(activeSport==='ALL'||e.sport_type===activeSport||e.category===activeSport)),[events,query,activeSport])
@@ -168,8 +179,10 @@ function PublicMatchPage() {
     void refresh(true)
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(false) }, 15000)
     const onVisible=()=>{if(document.visibilityState==='visible')void refresh(false)}
+    const onDataChange=()=>{if(document.visibilityState==='visible')void refresh(false)}
     document.addEventListener('visibilitychange',onVisible)
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange',onVisible) }
+    window.addEventListener('sports:data-change',onDataChange)
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange',onVisible); window.removeEventListener('sports:data-change',onDataChange) }
   },[matchId])
   if(loading)return <div className="public-shell"><PublicHeader/><div className="loading-block page-loading">Loading match <span className="loader"/></div><PublicBottomNav/></div>
   if(error||!match)return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Match not found.</h1><p>{error||'This match is not available.'}</p><Link className="button button-lime" to="/">Back to match centre</Link></div><PublicBottomNav/></div>
@@ -262,8 +275,10 @@ function PublicEventPage() {
     void refresh(true)
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(false) }, 20000)
     const onVisible=()=>{if(document.visibilityState==='visible')void refresh(false)}
+    const onDataChange=()=>{if(document.visibilityState==='visible')void refresh(false)}
     document.addEventListener('visibilitychange',onVisible)
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange',onVisible) }
+    window.addEventListener('sports:data-change',onDataChange)
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange',onVisible); window.removeEventListener('sports:data-change',onDataChange) }
   },[slug])
   if(loading)return <div className="public-shell"><PublicHeader/><div className="loading-block page-loading">Loading event page <span className="loader"/></div><PublicFooter/><PublicBottomNav/></div>
   if(error||!event)return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Event not found.</h1><p>{error||'This event is not available.'}</p><Link className="button button-lime" to="/">Back to sports home</Link></div><PublicFooter/><PublicBottomNav/></div>
@@ -356,6 +371,7 @@ function AdminLogin() {
 function AdminDashboard() {
   const navigate=useNavigate();const [user,setUser]=useState<User|null>(null);const [overview,setOverview]=useState<Overview|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [tab,setTab]=useState('overview');const [eventId,setEventId]=useState<number|null>(null);const [mobileNav,setMobileNav]=useState(false)
   useEffect(()=>{if(!getToken()){navigate('/admin',{replace:true});return}Promise.all([get<User>('/auth/me'),get<Overview>('/admin/overview')]).then(([u,o])=>{setUser(u);setOverview(o);setEventId(o.events[0]?.id??null)}).catch(e=>{setError(e.message);setToken(null);navigate('/admin',{replace:true})}).finally(()=>setLoading(false))},[navigate])
+  useEffect(()=>{const expired=()=>navigate('/admin',{replace:true});window.addEventListener('sports:auth-expired',expired);return()=>window.removeEventListener('sports:auth-expired',expired)},[navigate])
   useEffect(()=>{
     if(!getToken()||!overview)return
     let active=true
@@ -371,8 +387,10 @@ function AdminDashboard() {
     }
     const timer=window.setInterval(()=>void refresh(),15000)
     const onVisible=()=>{if(document.visibilityState==='visible')void refresh()}
+    const onDataChange=()=>{if(document.visibilityState==='visible')void refresh()}
     document.addEventListener('visibilitychange',onVisible)
-    return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible)}
+    window.addEventListener('sports:data-change',onDataChange)
+    return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('sports:data-change',onDataChange)}
   },[!!overview])
   const selected=overview?.events.find(e=>e.id===eventId)||null
   const isRoot=user?.department_role==='CORE'||user?.department_role==='DEPUTY_CORE'

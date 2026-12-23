@@ -910,3 +910,14 @@ input[type=color] { width: 52px !important; height: 36px !important; padding: 3p
   }
   .public-bottom-nav > button:active { background: var(--accent) !important; color: #10120b !important; }
 }
+
+/* Connection state and accessible navigation feedback. */
+.network-status {
+  position: fixed; z-index: 120; top: 10px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 9px; width: max-content; max-width: calc(100vw - 28px);
+  padding: 10px 14px; border: 1px solid rgba(255,190,90,.38); border-radius: 12px;
+  background: #282016; color: #ffe0ae; box-shadow: 0 10px 32px rgba(0,0,0,.35);
+  font-size: 12px; line-height: 1.4;
+}
+.network-status span { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #f3ad45; }
+@media (max-width: 600px) { .network-status { top: 8px; font-size: 11px; } }
