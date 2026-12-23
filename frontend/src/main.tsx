@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
+import { startRealtimeFeed } from './lib/api'
 import './styles.css'
 import './clutchtime-ui.css'
 import './production-polish.css'
@@ -13,6 +14,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     })
   })
 }
+
+startRealtimeFeed()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>

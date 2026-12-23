@@ -54,7 +54,7 @@ class EventAssignment(Base):
 
 class Match(Base):
     __tablename__ = "matches"
-    __table_args__ = (Index("ix_match_event_start", "event_id", "scheduled_at"),)
+    __table_args__ = (Index("ix_match_event_start", "event_id", "scheduled_at"), Index("ix_match_event_state_schedule", "event_id", "result_state", "scheduled_at"), Index("ix_match_event_status_schedule", "event_id", "status", "scheduled_at"))
     id: Mapped[int] = mapped_column(primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(180))
@@ -72,6 +72,8 @@ class Match(Base):
     result_summary: Mapped[str] = mapped_column(String(300), default="")
     winner: Mapped[str] = mapped_column(String(150), default="")
     result_state: Mapped[str] = mapped_column(String(30), default="NONE") # NONE, SUBMITTED, APPROVED, PUBLISHED, REJECTED
+    next_match_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    next_slot: Mapped[str] = mapped_column(String(1), default="")
     submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
@@ -79,6 +81,7 @@ class Match(Base):
 
 class Announcement(Base):
     __tablename__ = "announcements"
+    __table_args__ = (Index("ix_announcement_public_feed", "published", "created_at"), Index("ix_announcement_event_published", "event_id", "published"))
     id: Mapped[int] = mapped_column(primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(180))
@@ -102,6 +105,7 @@ class CustomSection(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_event_created", "event_id", "created_at"), Index("ix_audit_created", "created_at"))
     id: Mapped[int] = mapped_column(primary_key=True)
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), nullable=True)
@@ -147,3 +151,24 @@ class EventPageContent(Base):
     visible: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class PlatformEvent(Base):
+    """Durable change feed used by SSE clients; payloads contain no private data."""
+    __tablename__ = "platform_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    entity_type: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
+
+class IdempotencyRecord(Base):
+    """Request de-duplication for critical write operations."""
+    __tablename__ = "idempotency_records"
+    __table_args__ = (UniqueConstraint("scope", "key", name="uq_idempotency_scope_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(120), index=True)
+    key: Mapped[str] = mapped_column(String(120))
+    response_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)

@@ -98,3 +98,21 @@ See `docs/TOURNAMENT-OPERATIONS-UPGRADE.md` for deployment and usage details.
 ### Validation
 - Backend test suite: 32 passed.
 - Frontend production build was not verified in this environment because dependency installation timed out. Run `npm install --no-audit --no-fund` and `npm run build` in the frontend directory or confirm the Vercel deployment build before promoting this archive.
+
+## Production-scale tournament operations foundation
+
+- Added a durable `platform_events` outbox. Domain mutations logged through the audit helper commit their change signal in the same transaction.
+- Added a public Server-Sent Events endpoint with `Last-Event-ID` resume support, bounded 25-second connections and automatic browser reconnection. Public and administrative views now refetch relevant data on server-side change signals while retaining periodic refresh as a fallback.
+- Added an operational Command Centre with live matches, pending match and athletics results, draft announcements and venue/time conflict detection.
+- Added round-robin fixture generation using the circle method, including odd participant counts and Inter-house validation.
+- Added single-elimination bracket generation for power-of-two fields from 2 to 64 entrants. Publishing a verified winner advances that participant into the next round.
+- Added idempotency-key protection to result submission and rejection of duplicate submissions while a result is already in review or published.
+- Result-entry forms now preserve unsent drafts in per-tab session storage and restore them after a reload.
+- Added pagination parameters to admin fixture retrieval and query indexes for match queues, public announcements and audit history.
+- Added a k6 public API load-test profile and deployment instructions for schema initialization and production validation.
+
+### Validation and limitations
+- Backend test suite: 36 passed, including round-robin generation, knockout winner advancement, command-centre access and result idempotency.
+- Frontend TSX/TS source parses successfully. A full frontend type-check/build was not possible because React/Vite dependencies could not be installed in this environment; confirm with the Vercel build before production deployment.
+- The current SSE feed polls the durable outbox from serverless instances. It provides push-triggered refresh and reconnect recovery, but it is not a measured 1,000+ viewer fan-out solution. A managed pub/sub/realtime layer and a production load test remain required before claiming that concurrency level.
+- Non-power-of-two knockout byes, double elimination, automatic group-to-knockout qualification and sport-specific tie-breaks are not yet automated.

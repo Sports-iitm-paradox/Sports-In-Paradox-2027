@@ -17,7 +17,27 @@ def initialize_schema() -> None:
     inspector = inspect(engine)
     event_columns = {column["name"] for column in inspector.get_columns("events")}
     match_columns = {column["name"] for column in inspector.get_columns("matches")}
+    # create_all does not add indexes to tables that already existed before this release.
+    expected_indexes = {
+        "matches": {
+            "ix_match_event_state_schedule": "CREATE INDEX IF NOT EXISTS ix_match_event_state_schedule ON matches (event_id, result_state, scheduled_at)",
+            "ix_match_event_status_schedule": "CREATE INDEX IF NOT EXISTS ix_match_event_status_schedule ON matches (event_id, status, scheduled_at)",
+        },
+        "announcements": {
+            "ix_announcement_public_feed": "CREATE INDEX IF NOT EXISTS ix_announcement_public_feed ON announcements (published, created_at)",
+            "ix_announcement_event_published": "CREATE INDEX IF NOT EXISTS ix_announcement_event_published ON announcements (event_id, published)",
+        },
+        "audit_logs": {
+            "ix_audit_event_created": "CREATE INDEX IF NOT EXISTS ix_audit_event_created ON audit_logs (event_id, created_at)",
+            "ix_audit_created": "CREATE INDEX IF NOT EXISTS ix_audit_created ON audit_logs (created_at)",
+        },
+    }
     with engine.begin() as connection:
+        for table_name, indexes in expected_indexes.items():
+            existing_indexes = {item["name"] for item in inspect(engine).get_indexes(table_name)}
+            for index_name, statement in indexes.items():
+                if index_name not in existing_indexes:
+                    connection.execute(text(statement))
         if "competition_mode" not in event_columns:
             connection.execute(text("ALTER TABLE events ADD COLUMN competition_mode VARCHAR(20) NOT NULL DEFAULT 'OPEN'"))
         if "participant_a_house" not in match_columns:
@@ -26,3 +46,7 @@ def initialize_schema() -> None:
             connection.execute(text("ALTER TABLE matches ADD COLUMN participant_b_house VARCHAR(120) NOT NULL DEFAULT ''"))
         if "group_name" not in match_columns:
             connection.execute(text("ALTER TABLE matches ADD COLUMN group_name VARCHAR(80) NOT NULL DEFAULT ''"))
+        if "next_match_id" not in match_columns:
+            connection.execute(text("ALTER TABLE matches ADD COLUMN next_match_id INTEGER NULL"))
+        if "next_slot" not in match_columns:
+            connection.execute(text("ALTER TABLE matches ADD COLUMN next_slot VARCHAR(1) NOT NULL DEFAULT ''"))

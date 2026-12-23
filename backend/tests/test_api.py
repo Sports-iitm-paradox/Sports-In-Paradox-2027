@@ -638,3 +638,73 @@ def test_fixture_group_name_is_saved_and_returned():
     public = client.get(f"/api/public/events/{event['slug']}")
     assert public.status_code == 200
     assert public.json()['matches'][0]['group_name'] == 'Group A'
+
+
+def test_command_centre_is_available_to_authorised_users():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    response = client.get('/api/admin/command-centre', headers={'Authorization': f'Bearer {access}'})
+    assert response.status_code == 200
+    payload = response.json()
+    assert 'live_matches' in payload
+    assert 'pending_results' in payload
+    assert 'venue_conflicts' in payload
+
+
+def test_round_robin_generation_creates_expected_fixture_count():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    with SessionLocal() as db:
+        event = models.Event(slug='round-robin-test', name='Round Robin Test', category='PHYSICAL_SPORT', sport_type='Test', competition_mode='OPEN', published=False, status='DRAFT')
+        db.add(event)
+        db.commit()
+        event_id = event.id
+    response = client.post(
+        f'/api/admin/events/{event_id}/generate/round-robin',
+        headers={'Authorization': f'Bearer {access}'},
+        json={'participants': ['Alpha', 'Bravo', 'Charlie', 'Delta'], 'group_name': 'Group A'},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()['created'] == 6
+    assert len(response.json()['matches']) == 6
+
+
+def test_knockout_bracket_advances_published_winner():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    with SessionLocal() as db:
+        event = models.Event(slug='knockout-test', name='Knockout Test', category='PHYSICAL_SPORT', sport_type='Test', competition_mode='OPEN', published=False, status='DRAFT')
+        db.add(event)
+        db.commit()
+        event_id = event.id
+    headers = {'Authorization': f'Bearer {access}'}
+    generated = client.post(f'/api/admin/events/{event_id}/generate/single-elimination', headers=headers, json={'participants': ['Alpha', 'Bravo', 'Charlie', 'Delta']})
+    assert generated.status_code == 200, generated.text
+    matches = generated.json()['matches']
+    assert generated.json()['created'] == 3
+    first = matches[0]
+    submitted = client.post(f"/api/admin/matches/{first['id']}/submit-result", headers=headers, json={'score': {'side_a': 2, 'side_b': 0}, 'winner': 'Alpha'})
+    assert submitted.status_code == 200, submitted.text
+    approved = client.post(f"/api/admin/matches/{first['id']}/approve-result", headers=headers)
+    assert approved.status_code == 200, approved.text
+    published = client.post(f"/api/admin/matches/{first['id']}/publish-result", headers=headers)
+    assert published.status_code == 200, published.text
+    refreshed = client.get(f'/api/admin/events/{event_id}/matches?limit=250', headers=headers)
+    assert refreshed.status_code == 200
+    next_match = next(m for m in refreshed.json() if m['id'] == first['next_match_id'])
+    assert next_match['participant_a'] == 'Alpha'
+
+
+def test_result_submission_idempotency_replays_same_request():
+    access = token('core@sports.paradox', 'ParadoxCore2027!')
+    with SessionLocal() as db:
+        event = models.Event(slug='idempotency-test', name='Idempotency Test', category='PHYSICAL_SPORT', sport_type='Test', competition_mode='OPEN', published=False, status='DRAFT')
+        db.add(event); db.flush()
+        match = models.Match(event_id=event.id, title='Alpha vs Bravo', participant_a='Alpha', participant_b='Bravo', venue='Test')
+        db.add(match); db.commit(); match_id = match.id
+    headers = {'Authorization': f'Bearer {access}', 'Idempotency-Key': 'result-submit-test-0001'}
+    payload = {'score': {'side_a': 1, 'side_b': 0}, 'winner': 'Alpha'}
+    first = client.post(f'/api/admin/matches/{match_id}/submit-result', headers=headers, json=payload)
+    second = client.post(f'/api/admin/matches/{match_id}/submit-result', headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert second.json()['result_state'] == 'SUBMITTED'
+    duplicate_new_key = client.post(f'/api/admin/matches/{match_id}/submit-result', headers={**headers, 'Idempotency-Key': 'result-submit-test-0002'}, json=payload)
+    assert duplicate_new_key.status_code == 409

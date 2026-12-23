@@ -338,3 +338,18 @@ python -m app.cli init-db
 ```
 
 This creates the `event_page_content` table if it does not exist. It does not clear or rewrite existing events, fixtures, results, users, or announcements. Deploy the updated frontend and API only after this schema command succeeds.
+
+
+## Reliability upgrade deployment notes
+
+After deploying this revision, run the schema initializer once against the Neon **direct** connection URL from a trusted local environment:
+
+```powershell
+cd backend
+.venv\Scripts\Activate.ps1
+python -m app.cli init-db
+```
+
+This adds the durable `platform_events` outbox and `idempotency_records` tables, the knockout progression columns, and the new query indexes. It does not clear existing tournament data. Do not run `clear-data`.
+
+The public portal uses SSE at `/api/public/stream`; keep the frontend and backend `VITE_API_BASE_URL` / CORS origins aligned. The stream reconnects automatically and falls back to periodic refresh. Because the current implementation polls the durable outbox from serverless instances, it is a functional real-time upgrade but not a proof of 1,000+ concurrent SSE capacity. Before the event, configure managed pub/sub fan-out and run `k6 run -e BASE_URL=https://YOUR-API-ORIGIN load-tests/public-api.js` from a load-test environment. Run the test against staging first and monitor Vercel function duration/errors, Neon active connections, CPU, query latency and pool saturation.

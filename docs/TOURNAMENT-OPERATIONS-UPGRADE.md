@@ -10,16 +10,21 @@ Each fixture has an optional `group_name` (for example `Group A`, `Group B`, `Po
 
 Keep group names consistent when entering fixtures. `Group A` and `group a` are currently separate labels, so use one spelling consistently within an event.
 
-## Refresh behaviour
+## Real-time delivery and recovery
 
-- Public match centre: refreshes every 20 seconds while visible.
-- Public event page: refreshes every 20 seconds while visible.
-- Admin fixture queue: refreshes every 12 seconds while visible.
-- Admin athletics results: refreshes every 15 seconds while visible.
-- Admin announcements: refreshes every 20 seconds while visible.
-- Returning to an app tab triggers an immediate refresh.
+The public portal now opens a Server-Sent Events (SSE) connection at `/api/public/stream`. Domain writes that pass through the audit helper create a durable `platform_events` outbox row in the same database transaction. Connected clients receive a lightweight change signal and refetch the public resource through the existing API. SSE reconnects automatically and resumes from `Last-Event-ID`; the stream is intentionally bounded to 25 seconds per function invocation so the browser reconnects rather than holding a Vercel function open indefinitely.
 
-This is polling, not WebSockets. It avoids stale pages without requiring another real-time service. API responses send `Cache-Control: no-store` to prevent stale browser/CDN responses.
+The existing visibility refresh and periodic refresh remain as recovery paths when the stream is unavailable. SSE is one-way server-to-browser delivery; authenticated coordinator writes continue to use HTTPS API requests. This implementation is not a WebSocket service and does not yet establish a measured capacity for thousands of concurrent viewers. The durable database polling stream is a transitional design; production-scale fan-out should move to a managed pub/sub layer (for example, a dedicated Redis-compatible service or managed realtime provider) before the event-day traffic test.
+
+## Tournament generation and command centre
+
+- `POST /api/admin/events/{event_id}/generate/round-robin` creates a single round-robin fixture set using the circle method, supports odd participant counts with a bye, validates official house names for Inter-house events, and refuses to overwrite fixtures with results. Existing draft fixtures require explicit `replace_drafts: true`.
+- `POST /api/admin/events/{event_id}/generate/single-elimination` creates a seeded knockout tree for power-of-two fields (2–64 entrants). Publishing a match result advances its winner into the linked next-round slot. A knockout match cannot be published without a winner. Non-power-of-two fields/byes and double-elimination formats are not yet automated.
+- `GET /api/admin/command-centre` returns the authorised user's live matches, pending results, upcoming fixtures, same-venue/same-minute conflicts, and draft announcement count.
+- `GET /api/admin/events/{event_id}/matches` accepts `limit` (1–250) and `offset` parameters.
+- Result submission accepts an `Idempotency-Key` header. Repeated submissions with the same key replay the first response, while a new submission is rejected if the match already has a result in review or publication.
+
+Standings continue to be derived from published results and the event's scoring configuration. Sport-specific tie-break rules, automatic group-to-knockout qualification, seeded byes and double-elimination formats are not yet automated and must be configured as a separate format-specific workflow.
 
 ## Google Drive banners
 

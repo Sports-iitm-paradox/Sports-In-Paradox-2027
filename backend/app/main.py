@@ -1,19 +1,19 @@
 from __future__ import annotations
-import json, re
+import json, re, asyncio
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import FastAPI, Depends, HTTPException, status
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Header
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy import select, desc, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from .config import settings, validate_runtime_settings
-from .database import get_db
+from .database import get_db, SessionLocal
 from . import models
 from .security import hash_password, verify_password, create_access_token, decode_access_token
 
@@ -250,7 +250,7 @@ def serialize_match(m: models.Match, public: bool = False):
             "participant_a": side_a_house if inter_house else m.participant_a, "participant_b": side_b_house if inter_house else m.participant_b, "participant_a_house": side_a_house, "participant_b_house": side_b_house, "venue": m.venue,
             "scheduled_at": m.scheduled_at.isoformat() if m.scheduled_at else None, "status": public_status,
             "score": _json(m.score, {}) if result_visible else {}, "result_summary": m.result_summary if result_visible else "",
-            "winner": m.winner if result_visible else "", "result_state": m.result_state if result_visible else "NONE",
+            "winner": m.winner if result_visible else "", "result_state": m.result_state if result_visible else "NONE", "next_match_id": m.next_match_id, "next_slot": m.next_slot,
             "updated_at": m.updated_at.isoformat() if m.updated_at else None}
 
 def serialize_performance(p: models.PerformanceResult, public: bool = False):
@@ -267,6 +267,8 @@ def serialize_announcement(a: models.Announcement):
 def log_action(db: Session, actor: models.User | None, action: str, entity_type: str, entity_id: int | None, event_id: int | None = None, detail: dict | None = None):
     db.add(models.AuditLog(actor_id=actor.id if actor else None, event_id=event_id, action=action, entity_type=entity_type,
                            entity_id=entity_id, detail=json.dumps(detail or {})))
+    # The outbox row commits atomically with the domain mutation and audit log.
+    db.add(models.PlatformEvent(event_id=event_id, entity_type=entity_type, entity_id=entity_id, action=action))
 
 def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> models.User:
     if not creds:
@@ -398,6 +400,46 @@ def public_announcements(db: Session = Depends(get_db)):
     rows = db.scalars(select(models.Announcement).join(models.Event).where(models.Announcement.published.is_(True), models.Event.published.is_(True)).order_by(desc(models.Announcement.created_at)).limit(30)).all()
     return [{**serialize_announcement(a), "event_name": a.event.name, "event_slug": a.event.slug} for a in rows]
 
+# ----- Durable server-sent event feed -----
+@app.get("/api/public/stream")
+async def public_stream(request: Request, last_event_id: int = 0):
+    """SSE change feed. Clients refetch authorised/public resources after each signal.
+
+    A bounded connection avoids tying up a Vercel function indefinitely. The durable
+    outbox makes reconnects safe; Last-Event-ID resumes missed changes.
+    """
+    header_cursor = request.headers.get("last-event-id")
+    try:
+        cursor = max(0, int(header_cursor or last_event_id))
+    except ValueError:
+        cursor = max(0, last_event_id)
+    if not header_cursor and cursor == 0:
+        with SessionLocal() as initial_db:
+            latest = initial_db.scalar(select(models.PlatformEvent.id).order_by(desc(models.PlatformEvent.id)).limit(1))
+            cursor = latest or 0
+
+    async def events():
+        nonlocal cursor
+        deadline = asyncio.get_running_loop().time() + 25
+        while asyncio.get_running_loop().time() < deadline:
+            if await request.is_disconnected():
+                break
+            db = SessionLocal()
+            try:
+                rows = db.scalars(select(models.PlatformEvent).where(models.PlatformEvent.id > cursor).order_by(models.PlatformEvent.id).limit(100)).all()
+                for row in rows:
+                    cursor = row.id
+                    payload = json.dumps({"refresh": True})
+                    yield f"id: {row.id}\nevent: change\ndata: {payload}\n\n"
+            finally:
+                db.close()
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(1.5)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no",
+    })
+
 # ----- Admin overview and user management -----
 @app.get("/api/admin/overview")
 def admin_overview(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
@@ -416,6 +458,34 @@ def admin_overview(user: models.User = Depends(current_user), db: Session = Depe
             "events": [serialize_event(e, include_private=True) for e in visible_events],
             "recent_activity": [{"id": a.id, "action": a.action, "entity_type": a.entity_type, "entity_id": a.entity_id, "event_id": a.event_id, "created_at": a.created_at.isoformat()}
                                 for a in recent_activity]}
+
+@app.get("/api/admin/command-centre")
+def command_centre(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    """Operational snapshot for the authorised events visible to this user."""
+    events = db.scalars(select(models.Event).order_by(models.Event.name)).all()
+    visible = [e for e in events if is_root(user) or assignments_for(user, e.id, db)]
+    ids = [e.id for e in visible]
+    matches = db.scalars(select(models.Match).where(models.Match.event_id.in_(ids)).order_by(models.Match.scheduled_at.asc().nulls_last()).limit(500)).all() if ids else []
+    pending = [m for m in matches if m.result_state in {"SUBMITTED", "APPROVED"}]
+    pending_performances = db.scalars(select(models.PerformanceResult).where(models.PerformanceResult.event_id.in_(ids), models.PerformanceResult.result_state.in_(["SUBMITTED", "APPROVED"])).order_by(models.PerformanceResult.created_at.desc()).limit(100)).all() if ids else []
+    now = datetime.now(timezone.utc)
+    conflicts = []
+    by_venue: dict[tuple[str, str], list[models.Match]] = {}
+    for match in matches:
+        if match.scheduled_at and match.status not in {"CANCELLED", "COMPLETED"}:
+            key = (match.venue.strip().casefold(), match.scheduled_at.isoformat()[:16])
+            by_venue.setdefault(key, []).append(match)
+    for (_, slot), rows in by_venue.items():
+        if len(rows) > 1:
+            conflicts.append({"venue": rows[0].venue, "slot": slot, "match_ids": [m.id for m in rows], "event_id": rows[0].event_id})
+    upcoming = [m for m in matches if m.status in {"UPCOMING", "LIVE", "IN_PROGRESS"}]
+    return {"events": [{"id": e.id, "name": e.name, "slug": e.slug, "published": e.published} for e in visible],
+            "live_matches": [serialize_match(m) for m in matches if m.status in {"LIVE", "IN_PROGRESS"}],
+            "upcoming_matches": [serialize_match(m) for m in upcoming[:50]],
+            "pending_results": [serialize_match(m) for m in pending],
+            "pending_performances": [serialize_performance(p) for p in pending_performances], "venue_conflicts": conflicts,
+            "draft_announcements": sum(1 for a in db.scalars(select(models.Announcement).where(models.Announcement.event_id.in_(ids), models.Announcement.published.is_(False))).all()) if ids else 0,
+            "generated_at": now.isoformat()}
 
 @app.get("/api/admin/users")
 def list_users(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
@@ -601,10 +671,98 @@ def delete_page_content(content_id: int, user: models.User = Depends(current_use
     log_action(db, user, "PAGE_CONTENT_DELETED", item.kind, item.id, item.event_id); db.delete(item); db.commit(); return {"ok": True}
 
 # ----- Fixture and result management -----
+class RoundRobinIn(BaseModel):
+    participants: list[str] = Field(min_length=2, max_length=64)
+    group_name: str = "Overall"
+    round_name: str = "League"
+    venue: str = "To be announced"
+    first_match_at: datetime | None = None
+    interval_minutes: int = Field(default=60, ge=5, le=1440)
+    replace_drafts: bool = False
+
+class KnockoutIn(BaseModel):
+    participants: list[str] = Field(min_length=2, max_length=64)
+    round_name: str = "Round of"
+    venue: str = "To be announced"
+    first_match_at: datetime | None = None
+    interval_minutes: int = Field(default=60, ge=5, le=1440)
+
+@app.post("/api/admin/events/{event_id}/generate/single-elimination")
+def generate_single_elimination(event_id: int, payload: KnockoutIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_event_permission(user, event_id, "manage_fixtures", db)
+    event = db.get(models.Event, event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    participants = [p.strip() for p in payload.participants if p and p.strip()]
+    if len(participants) != len(set(p.casefold() for p in participants)): raise HTTPException(422, "Participant names must be unique")
+    if event.competition_mode == "INTER_HOUSE":
+        participants = [canonical_house_name(p) for p in participants]
+        if any(not p for p in participants): raise HTTPException(422, "Inter-house fixtures must use official house names")
+    if len(participants) & (len(participants) - 1): raise HTTPException(422, "Single-elimination generation currently requires a power-of-two field (2, 4, 8, 16, 32 or 64). Configure byes manually for other field sizes.")
+    existing = db.scalars(select(models.Match).where(models.Match.event_id == event_id)).all()
+    if existing: raise HTTPException(409, "Fixtures already exist for this event. Remove or archive them before generating a knockout bracket.")
+    total = len(participants) - 1; rounds = (len(participants)).bit_length() - 1
+    bracket: list[list[models.Match]] = []
+    for r in range(rounds):
+        count = len(participants) // (2 ** (r + 1))
+        stage = f"Round of {len(participants) // (2 ** r)}"
+        matches = []
+        for i in range(count):
+            if r == 0:
+                a, b = participants[i * 2], participants[i * 2 + 1]
+            else:
+                a, b = "TBD", "TBD"
+            scheduled = payload.first_match_at + __import__("datetime").timedelta(minutes=payload.interval_minutes * sum(len(x) for x in bracket) + i) if payload.first_match_at else None
+            match = models.Match(event_id=event_id, title=f"{a} vs {b}", round_name=stage, participant_a=a, participant_b=b, participant_a_house=a if event.competition_mode == "INTER_HOUSE" and a != "TBD" else "", participant_b_house=b if event.competition_mode == "INTER_HOUSE" and b != "TBD" else "", venue=payload.venue, scheduled_at=scheduled, status="UPCOMING")
+            db.add(match); matches.append(match)
+        db.flush(); bracket.append(matches)
+    for r in range(rounds - 1):
+        for i, match in enumerate(bracket[r]):
+            target = bracket[r + 1][i // 2]
+            match.next_match_id = target.id; match.next_slot = "A" if i % 2 == 0 else "B"
+    log_action(db, user, "KNOCKOUT_BRACKET_GENERATED", "EVENT", event_id, event_id, {"participants": participants, "matches": total})
+    db.commit()
+    return {"created": total, "rounds": rounds, "matches": [serialize_match(m) for group in bracket for m in group]}
+
+@app.post("/api/admin/events/{event_id}/generate/round-robin")
+def generate_round_robin(event_id: int, payload: RoundRobinIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_event_permission(user, event_id, "manage_fixtures", db)
+    event = db.get(models.Event, event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    participants = [p.strip() for p in payload.participants if p and p.strip()]
+    if len(participants) != len(set(p.casefold() for p in participants)):
+        raise HTTPException(422, "Participant names must be unique")
+    if event.competition_mode == "INTER_HOUSE":
+        canonical = [canonical_house_name(p) for p in participants]
+        if any(not p for p in canonical): raise HTTPException(422, "Inter-house fixtures must use the official house names")
+        if len(set(canonical)) != len(canonical): raise HTTPException(422, "Each house can appear only once")
+        participants = canonical
+    existing = db.scalars(select(models.Match).where(models.Match.event_id == event_id, models.Match.result_state != "NONE")).all()
+    if existing: raise HTTPException(409, "Fixtures with submitted or published results exist. Generation would risk changing tournament records.")
+    drafts = db.scalars(select(models.Match).where(models.Match.event_id == event_id, models.Match.result_state == "NONE")).all()
+    if drafts and not payload.replace_drafts:
+        raise HTTPException(409, "Draft fixtures already exist. Enable replace_drafts to replace them, or remove the existing drafts first.")
+    if payload.replace_drafts:
+        for row in drafts: db.delete(row)
+    # Circle method supports odd and even participant counts. A BYE is implicit.
+    rotation = participants[:] + ([None] if len(participants) % 2 else [])
+    n = len(rotation); rounds = n - 1; half = n // 2; created = []
+    for r in range(rounds):
+        for i in range(half):
+            a, b = rotation[i], rotation[n - 1 - i]
+            if a is None or b is None: continue
+            scheduled = payload.first_match_at + __import__("datetime").timedelta(minutes=payload.interval_minutes * len(created)) if payload.first_match_at else None
+            match = models.Match(event_id=event_id, title=f"{a} vs {b}", round_name=f"{payload.round_name} {r+1}", group_name=payload.group_name, participant_a=a, participant_b=b, participant_a_house=a if event.competition_mode == "INTER_HOUSE" else "", participant_b_house=b if event.competition_mode == "INTER_HOUSE" else "", venue=payload.venue, scheduled_at=scheduled, status="UPCOMING")
+            db.add(match); created.append(match)
+        rotation = [rotation[0], rotation[-1], *rotation[1:-1]]
+    log_action(db, user, "ROUND_ROBIN_GENERATED", "EVENT", event_id, event_id, {"fixtures_created": len(created), "participants": participants})
+    db.commit()
+    return {"created": len(created), "matches": [serialize_match(m) for m in created]}
+
 @app.get("/api/admin/events/{event_id}/matches")
-def admin_matches(event_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+def admin_matches(event_id: int, limit: int = 100, offset: int = 0, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     require_event_permission(user, event_id, "view", db)
-    return [serialize_match(m) for m in db.scalars(select(models.Match).where(models.Match.event_id == event_id).order_by(models.Match.scheduled_at)).all()]
+    limit = min(max(limit, 1), 250); offset = max(offset, 0)
+    return [serialize_match(m) for m in db.scalars(select(models.Match).where(models.Match.event_id == event_id).order_by(models.Match.scheduled_at).limit(limit).offset(offset)).all()]
 
 @app.post("/api/admin/events/{event_id}/matches")
 def create_match(event_id: int, payload: MatchIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
@@ -687,10 +845,17 @@ def delete_match(match_id: int, user: models.User = Depends(current_user), db: S
     return {"ok": True}
 
 @app.post("/api/admin/matches/{match_id}/submit-result")
-def submit_result(match_id: int, payload: ResultIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+def submit_result(match_id: int, payload: ResultIn, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"), user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     match = db.get(models.Match, match_id)
     if not match: raise HTTPException(404, "Match not found")
     require_event_permission(user, match.event_id, "submit_results", db)
+    if idempotency_key:
+        if len(idempotency_key) > 120 or len(idempotency_key.strip()) < 8: raise HTTPException(422, "Idempotency-Key must be 8 to 120 characters")
+        scope = f"submit-result:{match_id}:user:{user.id}"
+        previous = db.scalar(select(models.IdempotencyRecord).where(models.IdempotencyRecord.scope == scope, models.IdempotencyRecord.key == idempotency_key))
+        if previous: return _json(previous.response_json, {})
+    if match.result_state in {"SUBMITTED", "APPROVED", "PUBLISHED"}:
+        raise HTTPException(409, "This match already has a result in the review workflow. Refresh before submitting another result.")
     event = db.get(models.Event, match.event_id)
     winner = payload.winner.strip()
     if event and (event.competition_mode or "OPEN") == "INTER_HOUSE":
@@ -707,7 +872,19 @@ def submit_result(match_id: int, payload: ResultIn, user: models.User = Depends(
     match.score = json.dumps(payload.score); match.result_summary = payload.result_summary; match.winner = winner
     match.result_state = "SUBMITTED"; match.submitted_by = user.id; match.approved_by = None
     match.status = "RESULT_SUBMITTED"
-    log_action(db, user, "RESULT_SUBMITTED", "MATCH", match.id, match.event_id, {"winner": payload.winner}); db.commit(); db.refresh(match)
+    log_action(db, user, "RESULT_SUBMITTED", "MATCH", match.id, match.event_id, {"winner": payload.winner})
+    response = serialize_match(match)
+    if idempotency_key:
+        db.add(models.IdempotencyRecord(scope=f"submit-result:{match_id}:user:{user.id}", key=idempotency_key, response_json=json.dumps(response)))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if idempotency_key:
+            previous = db.scalar(select(models.IdempotencyRecord).where(models.IdempotencyRecord.scope == f"submit-result:{match_id}:user:{user.id}", models.IdempotencyRecord.key == idempotency_key))
+            if previous: return _json(previous.response_json, {})
+        raise HTTPException(409, "A duplicate submission was detected. Refresh the match before continuing.")
+    db.refresh(match)
     return serialize_match(match)
 
 @app.post("/api/admin/matches/{match_id}/approve-result")
@@ -727,7 +904,20 @@ def publish_result(match_id: int, user: models.User = Depends(current_user), db:
     if not match: raise HTTPException(404, "Match not found")
     require_event_permission(user, match.event_id, "publish", db)
     if match.result_state != "APPROVED": raise HTTPException(409, "A result must be approved before publication")
+    if match.next_match_id and not match.winner:
+        raise HTTPException(422, "A knockout match must have a winner before it can be published")
     match.result_state = "PUBLISHED"; match.status = "COMPLETED"
+    if match.next_match_id and match.next_slot in {"A", "B"}:
+        next_match = db.get(models.Match, match.next_match_id)
+        if next_match and match.winner:
+            if match.next_slot == "A":
+                next_match.participant_a = match.winner
+                next_match.participant_a_house = match.winner if (db.get(models.Event, match.event_id).competition_mode == "INTER_HOUSE") else ""
+            else:
+                next_match.participant_b = match.winner
+                next_match.participant_b_house = match.winner if (db.get(models.Event, match.event_id).competition_mode == "INTER_HOUSE") else ""
+            next_match.title = f"{next_match.participant_a} vs {next_match.participant_b}"
+            log_action(db, user, "BRACKET_ADVANCED", "MATCH", next_match.id, next_match.event_id, {"source_match_id": match.id, "winner": match.winner})
     log_action(db, user, "RESULT_PUBLISHED", "MATCH", match.id, match.event_id); db.commit(); db.refresh(match)
     return serialize_match(match)
 

@@ -81,3 +81,24 @@ export const get = <T,>(path: string) => request<T>(path)
 export const post = <T,>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
 export const patch = <T,>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 export const del = <T,>(path: string) => request<T>(path, { method: 'DELETE' })
+
+
+let realtimeSource: EventSource | null = null
+/** Start the public SSE feed once; domain views refetch their authorised resources on signals. */
+export function startRealtimeFeed() {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined' || realtimeSource) return
+  realtimeSource = new EventSource(`${API_BASE}/public/stream`)
+  realtimeSource.addEventListener('change', (event) => {
+    let detail: unknown = undefined
+    try { detail = JSON.parse((event as MessageEvent).data) } catch { /* Ignore malformed feed frames. */ }
+    window.dispatchEvent(new CustomEvent('sports:server-change', { detail }))
+  })
+  realtimeSource.onerror = () => {
+    // EventSource reconnects automatically and resumes from Last-Event-ID.
+    window.dispatchEvent(new CustomEvent('sports:realtime-status', { detail: { connected: false } }))
+  }
+  realtimeSource.onopen = () => window.dispatchEvent(new CustomEvent('sports:realtime-status', { detail: { connected: true } }))
+}
+
+export const postIdempotent = <T,>(path: string, body: unknown, key = crypto.randomUUID()) =>
+  request<T>(path, { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(body) })
