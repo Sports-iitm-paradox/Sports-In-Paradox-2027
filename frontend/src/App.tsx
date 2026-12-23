@@ -140,7 +140,7 @@ function PublicHome() {
       </section>
       <div className="home-context"><span className="home-context-kicker"><i className="live-dot"/> Official sports centre</span><span className="home-context-season">PARADOX · 2027</span></div>
       <section className="match-centre-section section-pad" id="match-centre">
-        <div className="section-heading match-centre-heading"><div><div className="eyebrow dark-eyebrow">Fixtures and results</div><h2>Match centre</h2></div><div className="match-centre-count"><b>{fixtures.length}</b><span>fixtures in feed · refreshes every 20 sec</span></div></div>
+        <div className="section-heading match-centre-heading"><div><div className="eyebrow dark-eyebrow">Fixtures and results</div><h2>Match centre</h2></div><div className="match-centre-count"><b>{fixtures.length}</b><span>fixtures · updates automatically</span></div></div>
         {liveFixtures.length>0&&fixtureTab!=='LIVE'&&<div className="live-match-block"><div className="live-section-title"><span><i className="live-pulse"/> Live now</span><small>{liveFixtures.length} {liveFixtures.length===1?'match':'matches'}</small></div><div className="live-match-grid">{liveFixtures.slice(0,3).map(f=><PublicMatchCard match={f} key={f.id} live/>)}</div></div>}
         {sportFixtures.some(f=>f.competition_mode==='INTER_HOUSE')&&<div className="house-filter-row"><label htmlFor="house-fixture-filter">Filter by house</label><select id="house-fixture-filter" value={activeHouse} onChange={e=>setActiveHouse(e.target.value)}><option value="ALL">All houses</option>{HOUSE_NAMES.map(h=><option key={h} value={h}>{h}</option>)}</select></div>}
         <div className="fixture-tabs" role="tablist" aria-label="Fixture date filter">
