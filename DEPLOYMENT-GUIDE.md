@@ -340,59 +340,16 @@ python -m app.cli init-db
 This creates the `event_page_content` table if it does not exist. It does not clear or rewrite existing events, fixtures, results, users, or announcements. Deploy the updated frontend and API only after this schema command succeeds.
 
 
-## Student Hub foundation upgrade
+## Reliability upgrade deployment notes
 
-For an existing deployment, do not run `clear-data` and do not recreate the Neon database.
-
-### 1. Update the source
-
-Extract the updated ZIP and push the complete repository to the existing GitHub repository. Keep the `frontend` and `backend` project root directories unchanged in Vercel.
-
-### 2. Apply the safe schema initialisation
-
-From PowerShell at the repository root:
+After deploying this revision, run the schema initializer once against the Neon **direct** connection URL from a trusted local environment:
 
 ```powershell
 cd backend
-.venv\\Scripts\\Activate.ps1
+.venv\Scripts\Activate.ps1
 python -m app.cli init-db
 ```
 
-This initialisation is additive and includes normalisation of legacy `Pichavram` house values to `Pichavaram`. Take a Neon backup/restore point before running it in production. Do not run `clear-data`.
+This adds the durable `platform_events` outbox and `idempotency_records` tables, the knockout progression columns, and the new query indexes. It does not clear existing tournament data. Do not run `clear-data`.
 
-### 3. Install and build the frontend
-
-```powershell
-cd ..\\frontend
-npm install
-npm run build
-```
-
-This repository does not include a generated `package-lock.json`; use `npm install` rather than `npm ci` unless you intentionally generate and commit a lockfile as part of dependency governance.
-
-### 4. Deploy
-
-Commit and push the updated source:
-
-```powershell
-cd ..
-git add .
-git commit -m "Add Student Hub search, offline support and calendar exports"
-git push origin main
-```
-
-Vercel should deploy both projects from the same repository. Confirm the frontend's `VITE_API_BASE_URL` points to the production API and the API's CORS allowlist includes the production frontend origin.
-
-### 5. Smoke-test the release
-
-- Open the public homepage and search for an event, house, venue and participant.
-- Filter announcements by All, Urgent and General.
-- Open a scheduled match and download its `.ics` calendar file.
-- Load the homepage once while online, then test the cached public shell and public data with the network disabled.
-- Confirm the offline warning is visible and that old cached data is not presented as current.
-- Confirm login, result submission, approval and publishing still work online.
-- Verify Pichavaram is shown in public and admin house selectors.
-
-## Release boundary
-
-This package is a foundation increment. It does not yet include server-side Web Push, student accounts, cloud-synchronised subscriptions, a full operations task manager, bulk fixture editing, or distributed Redis event fan-out. Those are documented in `docs/PRODUCT-ROADMAP-AND-RELEASE.md` and require further implementation and production infrastructure.
+The public portal uses SSE at `/api/public/stream`; keep the frontend and backend `VITE_API_BASE_URL` / CORS origins aligned. The stream reconnects automatically and falls back to periodic refresh. Because the current implementation polls the durable outbox from serverless instances, it is a functional real-time upgrade but not a proof of 1,000+ concurrent SSE capacity. Before the event, configure managed pub/sub fan-out and run `k6 run -e BASE_URL=https://YOUR-API-ORIGIN load-tests/public-api.js` from a load-test environment. Run the test against staging first and monitor Vercel function duration/errors, Neon active connections, CPU, query latency and pool saturation.

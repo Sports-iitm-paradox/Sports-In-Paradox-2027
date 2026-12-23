@@ -578,3 +578,78 @@ input[type="checkbox"], input[type="radio"] {
  .result-round,.result-teams,.result-score,.result-winner{grid-column:1!important}
  .result-winner{justify-self:start!important}
 }
+
+
+/* Fixture card action layout: keep all controls together on the left. */
+.admin-fixture {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 14px !important;
+  min-height: 0 !important;
+  padding: 18px 20px !important;
+}
+.admin-fixture-main {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+.admin-fixture-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  align-content: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+}
+.admin-fixture-actions .status-chip {
+  flex: 0 0 auto !important;
+}
+.fixture-status-control {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+  white-space: nowrap !important;
+}
+.fixture-status-control > span {
+  margin: 0 !important;
+}
+.fixture-status-select {
+  width: auto !important;
+  min-width: 132px !important;
+  max-width: 160px !important;
+  min-height: 38px !important;
+  border-radius: 9px !important;
+}
+.admin-fixture-actions .mini-action {
+  width: auto !important;
+  min-height: 38px !important;
+  flex: 0 0 auto !important;
+  white-space: nowrap !important;
+}
+@media (max-width: 560px) {
+  .admin-fixture { padding: 14px !important; }
+  .admin-fixture-actions {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-start !important;
+  }
+  .fixture-status-control {
+    flex-direction: row !important;
+    grid-column: auto !important;
+  }
+  .fixture-status-select {
+    width: auto !important;
+    min-width: 120px !important;
+  }
+  .admin-fixture-actions .mini-action {
+    width: auto !important;
+  }
+}

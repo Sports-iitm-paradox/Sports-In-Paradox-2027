@@ -81,18 +81,6 @@ function PublicHome() {
   const [activeSport,setActiveSport] = useState('ALL')
   const [fixtureTab,setFixtureTab] = useState('UPCOMING')
   const [activeHouse,setActiveHouse] = useState('ALL')
-  const [announcementFilter,setAnnouncementFilter] = useState('ALL')
-  const [isOffline,setIsOffline] = useState(typeof navigator!=='undefined'&&!navigator.onLine)
-  const [showingCachedData,setShowingCachedData] = useState(false)
-  useEffect(()=>{
-    const onOnline=()=>setIsOffline(false), onOffline=()=>setIsOffline(true)
-    const onCached=()=>setShowingCachedData(true)
-    const onFresh=()=>setShowingCachedData(false)
-    window.addEventListener('online',onOnline);window.addEventListener('offline',onOffline)
-    window.addEventListener('sports:offline-cache-used',onCached)
-    window.addEventListener('sports:data-change',onFresh);window.addEventListener('sports:server-change',onFresh)
-    return ()=>{window.removeEventListener('online',onOnline);window.removeEventListener('offline',onOffline);window.removeEventListener('sports:offline-cache-used',onCached);window.removeEventListener('sports:data-change',onFresh);window.removeEventListener('sports:server-change',onFresh)}
-  },[])
   useEffect(()=>{
     let active = true
     const refresh = async (initial = false) => {
@@ -123,13 +111,6 @@ function PublicHome() {
   },[])
   const sports = useMemo(()=>Array.from(new Set(events.map(e=>e.sport_type.trim()).filter(Boolean))).sort((a,b)=>a.localeCompare(b)),[events])
   const filteredEvents = useMemo(()=>events.filter(e=>`${e.name} ${e.sport_type} ${e.category}`.toLowerCase().includes(query.toLowerCase())&&(activeSport==='ALL'||e.sport_type===activeSport||e.category===activeSport)),[events,query,activeSport])
-  const searchTerm = query.trim().toLowerCase()
-  const searchMatches = useMemo(()=>!searchTerm?{events:[],fixtures:[],updates:[]}:{
-    events:events.filter(e=>`${e.name} ${e.sport_type} ${e.category} ${e.tagline} ${e.description}`.toLowerCase().includes(searchTerm)).slice(0,5),
-    fixtures:fixtures.filter(f=>`${f.event_name} ${f.sport_type} ${f.participant_a} ${f.participant_b} ${f.participant_a_house} ${f.participant_b_house} ${f.venue} ${f.round_name} ${f.group_name}`.toLowerCase().includes(searchTerm)).slice(0,6),
-    updates:updates.filter(u=>`${u.event_name} ${u.title} ${u.body}`.toLowerCase().includes(searchTerm)).slice(0,5)
-  },[searchTerm,events,fixtures,updates])
-  const filteredUpdates = useMemo(()=>announcementFilter==='ALL'?updates:updates.filter(u=>announcementFilter==='URGENT'?u.priority.toUpperCase()==='URGENT':u.priority.toUpperCase()!=='URGENT'),[updates,announcementFilter])
   const sportFixtures = useMemo(()=>activeSport==='ALL'?fixtures:fixtures.filter(f=>f.sport_type===activeSport||f.category===activeSport),[fixtures,activeSport])
   const selectedFixtures = useMemo(()=>activeHouse==='ALL'?sportFixtures:sportFixtures.filter(f=>f.competition_mode==='INTER_HOUSE'&&(f.participant_a_house===activeHouse||f.participant_b_house===activeHouse||f.participant_a===activeHouse||f.participant_b===activeHouse)),[sportFixtures,activeHouse])
   const liveFixtures = useMemo(()=>selectedFixtures.filter(f=>['LIVE','IN_PROGRESS'].includes(f.status.toUpperCase())),[selectedFixtures])
@@ -153,14 +134,13 @@ function PublicHome() {
   const setSport=(sport:string)=>{setActiveSport(sport);document.getElementById('match-centre')?.scrollIntoView({behavior:'smooth',block:'start'})}
   return <div className="public-shell"><PublicHeader/>
     <main className="sports-home">
-      {(isOffline||showingCachedData)&&<div className="offline-information" role="status"><CircleAlert size={15}/><span>{isOffline?'You are offline. Showing previously saved public information.':'Some information is from the last saved copy and may be out of date.'}</span></div>}
       <section className="sports-quick-nav" aria-label="Sports categories">
         <button type="button" className={`sport-pill ${activeSport==='ALL'?'active':''}`} onClick={()=>setSport('ALL')} aria-pressed={activeSport==='ALL'}>All sports</button>
         {sports.map(sport=><button type="button" className={`sport-pill ${activeSport===sport?'active':''}`} key={sport} onClick={()=>setSport(sport)} aria-pressed={activeSport===sport}>{sport}</button>)}
       </section>
       <div className="home-context"><span className="home-context-kicker"><i className="live-dot"/> Official sports centre</span><span className="home-context-season">PARADOX · 2027</span></div>
       <section className="match-centre-section section-pad" id="match-centre">
-        <div className="section-heading match-centre-heading"><div><div className="eyebrow dark-eyebrow">Fixtures and results</div><h2>Match centre</h2></div><div className="match-centre-tools"><button type="button" className="calendar-export-button" onClick={()=>downloadScheduleCalendar(selectedFixtures)} disabled={!selectedFixtures.some(f=>f.scheduled_at)}><CalendarDays size={14}/> Download schedule</button><div className="match-centre-count"><b>{fixtures.length}</b><span>fixtures · live updates</span></div></div></div>
+        <div className="section-heading match-centre-heading"><div><div className="eyebrow dark-eyebrow">Fixtures and results</div><h2>Match centre</h2></div><div className="match-centre-count"><b>{fixtures.length}</b><span>fixtures · updates automatically</span></div></div>
         {liveFixtures.length>0&&fixtureTab!=='LIVE'&&<div className="live-match-block"><div className="live-section-title"><span><i className="live-pulse"/> Live now</span><small>{liveFixtures.length} {liveFixtures.length===1?'match':'matches'}</small></div><div className="live-match-grid">{liveFixtures.slice(0,3).map(f=><PublicMatchCard match={f} key={f.id} live/>)}</div></div>}
         {sportFixtures.some(f=>f.competition_mode==='INTER_HOUSE')&&<div className="house-filter-row"><label htmlFor="house-fixture-filter">Filter by house</label><select id="house-fixture-filter" value={activeHouse} onChange={e=>setActiveHouse(e.target.value)}><option value="ALL">All houses</option>{HOUSE_NAMES.map(h=><option key={h} value={h}>{h}</option>)}</select></div>}
         <div className="fixture-tabs" role="tablist" aria-label="Fixture date filter">
@@ -169,53 +149,16 @@ function PublicHome() {
         {loading?<div className="loading-block">Loading fixtures <span className="loader"/></div>:error?<div className="error-block">{error}<p>Make sure the API is running, then refresh this page.</p></div>:visibleFixtures.length?<div className="match-list">{visibleFixtures.slice(0,12).map(f=><PublicMatchCard match={f} key={f.id} live={['LIVE','IN_PROGRESS'].includes(f.status.toUpperCase())}/>)}</div>:<div className="match-empty"><div className="match-empty-icon"><CalendarDays size={20}/></div><b>{fixtureTab==='LIVE'?'No live matches right now':fixtureTab==='RESULTS'?'No published results yet':fixtureTab==='TODAY'?'No matches scheduled today':fixtureTab==='YESTERDAY'?'No fixtures from yesterday':'No upcoming fixtures published yet'}</b><p>Event teams will publish confirmed fixtures and results here.</p></div>}
       </section>
       <section className="section-pad competitions-section" id="competitions"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">Explore competitions</div><h2>Choose your sport</h2></div><div className="section-aside">Open an event for its full schedule, standings and updates.</div></div>
-        <div className="search-row"><div className="search-box"><Search size={17}/><input aria-label="Search all sports information" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search events, fixtures, houses, venues and updates..."/>{query&&<button type="button" aria-label="Clear search" onClick={()=>setQuery('')}><X size={15}/></button>}</div><span className="count-label">{filteredEvents.length} events</span></div>
-        {searchTerm&&<div className="global-search-results" aria-live="polite">
-          <div className="global-search-heading"><b>Search results</b><span>{searchMatches.events.length+searchMatches.fixtures.length+searchMatches.updates.length} matches</span></div>
-          {searchMatches.events.map(e=><Link to={`/events/${e.slug}`} className="global-search-result" key={`e-${e.id}`}><span className="search-result-icon"><Trophy size={15}/></span><span><b>{e.name}</b><small>{e.sport_type} · Event</small></span><ArrowUpRight size={15}/></Link>)}
-          {searchMatches.fixtures.map(f=><Link to={`/matches/${f.id}`} className="global-search-result" key={`f-${f.id}`}><span className="search-result-icon"><CalendarDays size={15}/></span><span><b>{f.participant_a} vs {f.participant_b}</b><small>{f.event_name} · {f.venue}</small></span><ArrowUpRight size={15}/></Link>)}
-          {searchMatches.updates.map(u=><Link to={`/events/${u.event_slug}`} className="global-search-result" key={`u-${u.id}`}><span className="search-result-icon"><Bell size={15}/></span><span><b>{u.title}</b><small>{u.event_name} · Announcement</small></span><ArrowUpRight size={15}/></Link>)}
-          {!searchMatches.events.length&&!searchMatches.fixtures.length&&!searchMatches.updates.length&&<p className="search-no-results">No matching events, fixtures or announcements. Try another keyword.</p>}
-        </div>}
+        <div className="search-row"><div className="search-box"><Search size={17}/><input aria-label="Search sports and events" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search sports or events..."/></div><span className="count-label">{filteredEvents.length} events</span></div>
         <div className="category-filter" role="group" aria-label="Filter competition type">
           {[{id:'ALL',label:'All'},{id:'PHYSICAL_SPORT',label:'Physical sports'},{id:'ATHLETICS',label:'Athletics'},{id:'CHESS',label:'Chess'}].map(item=><button key={item.id} type="button" className={activeCategoryForSport(item.id,activeSport)?'filter-chip active':'filter-chip'} aria-pressed={activeCategoryForSport(item.id,activeSport)} onClick={()=>{setActiveSport(item.id==='ALL'?'ALL':item.id);if(item.id!=='ALL')setQuery('')}}>{item.label}</button>)}
         </div>
         {loading?<div className="loading-block">Loading competitions <span className="loader"/></div>:categories.map(cat=>{const group=filteredEvents.filter(e=>e.category===cat);if(!group.length)return null;return <div className="category-group" key={cat}><div className="category-title"><span>{categoryLabel[cat]}</span><span>{group.length} competitions</span></div><div className="event-grid">{group.map(event=><EventCard event={event} key={event.id}/>)}</div></div>})}
         {!loading&&!error&&events.length===0&&<div className="empty-state public-empty-state"><b>No competitions published yet.</b><p>The Sports Department will add event information and fixtures here.</p></div>}{!loading&&!error&&events.length>0&&filteredEvents.length===0&&<div className="empty-state"><b>No competitions found.</b><p>Try another search or clear the selected category.</p><button type="button" className="mini-action" onClick={()=>{setQuery('');setActiveSport('ALL')}}>Clear filters</button></div>}
       </section>
-      <section className="updates-section section-pad" id="updates"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">From the organisers</div><h2>Latest updates</h2></div><span className="section-aside">Official notices from the event teams.</span></div><div className="announcement-filter" role="group" aria-label="Filter announcements">{[{id:"ALL",label:"All updates"},{id:"URGENT",label:"Urgent"},{id:"GENERAL",label:"General"}].map(f=><button type="button" key={f.id} className={announcementFilter===f.id?"active":""} aria-pressed={announcementFilter===f.id} onClick={()=>setAnnouncementFilter(f.id)}>{f.label}</button>)}</div><div className="updates-list">{filteredUpdates.length?filteredUpdates.slice(0,8).map(u=><div className="update-row" key={u.id}><div className="update-main"><div className="update-meta">{u.event_name} <span>·</span> {new Date(u.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</div><h3>{u.title}</h3><p>{u.body}</p></div><span className={`priority-pill ${u.priority.toLowerCase()}`}>{u.priority.toLowerCase()}</span><Link to={`/events/${u.event_slug}`} aria-label="Open event"><ArrowUpRight/></Link></div>):<div className="no-updates">No announcements in this category yet. Check back for updates from the event teams.</div>}</div></section>
+      <section className="updates-section section-pad" id="updates"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">From the organisers</div><h2>Latest updates</h2></div><span className="section-aside">Official notices from the event teams.</span></div><div className="updates-list">{updates.length?updates.slice(0,5).map(u=><div className="update-row" key={u.id}><div className="update-main"><div className="update-meta">{u.event_name} <span>·</span> {new Date(u.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</div><h3>{u.title}</h3><p>{u.body}</p></div><span className={`priority-pill ${u.priority.toLowerCase()}`}>{u.priority.toLowerCase()}</span><Link to={`/events/${u.event_slug}`} aria-label="Open event"><ArrowUpRight/></Link></div>):<div className="no-updates">No announcements published yet. Check back for updates from the event teams.</div>}</div></section>
     </main><PublicFooter/><PublicBottomNav/></div>
 }
-function downloadScheduleCalendar(fixtures:PublicFixture[]) {
-  const rows=fixtures.filter(f=>f.scheduled_at&& !Number.isNaN(new Date(f.scheduled_at).getTime()))
-  if(!rows.length)return
-  const stamp=(d:Date)=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')
-  const escape=(v:string)=>v.replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/,/g,'\\,').replace(/;/g,'\\;')
-  const events=rows.map(f=>{
-    const start=new Date(f.scheduled_at as string),end=new Date(start.getTime()+60*60*1000)
-    return ['BEGIN:VEVENT',`UID:paradox-match-${f.id}@sports-at-paradox`,`DTSTAMP:${stamp(new Date())}`,`DTSTART:${stamp(start)}`,`DTEND:${stamp(end)}`,`SUMMARY:${escape(`${f.participant_a} vs ${f.participant_b}`)}`,`LOCATION:${escape(f.venue||'Venue to be announced')}`,`DESCRIPTION:${escape(`${f.event_name} | ${f.sport_type} | ${f.round_name||f.group_name||'Fixture'}`)}`,'END:VEVENT'].join('\r\n')
-  })
-  const blob=new Blob([['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Sports at Paradox//Tournament Calendar//EN','CALSCALE:GREGORIAN',...events,'END:VCALENDAR'].join('\r\n')],{type:'text/calendar;charset=utf-8'})
-  const url=URL.createObjectURL(blob),anchor=document.createElement('a')
-  anchor.href=url;anchor.download='paradox-sports-schedule.ics';document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url)
-}
-
-function downloadMatchCalendar(match:PublicFixture) {
-  if(!match.scheduled_at)return
-  const start=new Date(match.scheduled_at)
-  if(Number.isNaN(start.getTime()))return
-  const end=new Date(start.getTime()+60*60*1000)
-  const stamp=(d:Date)=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')
-  const escape=(v:string)=>v.replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/,/g,'\\,').replace(/;/g,'\\;')
-  const details=`${match.event_name} | ${match.sport_type} | ${match.round_name||match.group_name||'Fixture'}`
-  const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Sports at Paradox//Tournament Calendar//EN','CALSCALE:GREGORIAN','BEGIN:VEVENT',`UID:paradox-match-${match.id}@sports-at-paradox`,`DTSTAMP:${stamp(new Date())}`,`DTSTART:${stamp(start)}`,`DTEND:${stamp(end)}`,`SUMMARY:${escape(`${match.participant_a} vs ${match.participant_b}`)}`,`LOCATION:${escape(match.venue||'Venue to be announced')}`,`DESCRIPTION:${escape(details)}`,'END:VEVENT','END:VCALENDAR'].join('\r\n')
-  const blob=new Blob([ics],{type:'text/calendar;charset=utf-8'})
-  const url=URL.createObjectURL(blob)
-  const anchor=document.createElement('a')
-  anchor.href=url;anchor.download=`paradox-match-${match.id}.ics`
-  document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url)
-}
-
 function PublicMatchPage() {
   const {matchId=''}=useParams()
   const [match,setMatch]=useState<PublicFixture|null>(null)
@@ -254,7 +197,7 @@ function PublicMatchPage() {
   const time=scheduled&&!Number.isNaN(scheduled.getTime())?scheduled.toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'Time to be announced'
   const state=live?'LIVE':rawStatus==='COMPLETED'?'FINAL':rawStatus==='POSTPONED'?'POSTPONED':rawStatus==='CANCELLED'?'CANCELLED':'UPCOMING'
   return <div className="public-shell"><PublicHeader/><main className="match-detail-page">
-    <div className="match-detail-toolbar"><Link to="/" className="back-to-matches"><ArrowLeft size={16}/> Match centre</Link><div className="match-detail-toolbar-actions"><button type="button" className="calendar-export-button" onClick={()=>downloadMatchCalendar(match)} disabled={!scheduled}><CalendarDays size={15}/> Add to calendar</button><span className={`match-detail-state ${state.toLowerCase()}`}>{live&&<i/>}{state}</span></div></div>
+    <div className="match-detail-toolbar"><Link to="/" className="back-to-matches"><ArrowLeft size={16}/> Match centre</Link><span className={`match-detail-state ${state.toLowerCase()}`}>{live&&<i/>}{state}</span></div>
     <section className={`match-detail-scoreboard ${live?'is-live':''}`}>
       <div className="match-detail-heading"><span>{match.event_name} · {match.round_name||match.category_name||match.sport_type}</span><h1>{match.title}</h1></div>
       <div className="match-detail-teams">
@@ -578,8 +521,12 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
   const [busy,setBusy]=useState(false)
   const [showGenerator,setShowGenerator]=useState(false)
   const [generatorNames,setGeneratorNames]=useState('')
+  const [generatorVenue,setGeneratorVenue]=useState('')
+  const [generatorFirstMatchAt,setGeneratorFirstMatchAt]=useState('')
+  const [generatorInterval,setGeneratorInterval]=useState('60')
+  const [replaceDrafts,setReplaceDrafts]=useState(false)
   const [generatorFormat,setGeneratorFormat]=useState<'ROUND_ROBIN'|'SINGLE_ELIMINATION'>('ROUND_ROBIN')
-  const [generatorGroup,setGeneratorGroup]=useState('Overall')
+  const [generatorGroup,setGeneratorGroup]=useState('')
   const [draftRestoreAttempted,setDraftRestoreAttempted]=useState(false)
   const eventGroups=(event.page_config?.house_groups as {name:string;houses:string[]}[]|undefined)||[]
   const houseToGroup=new Map(eventGroups.flatMap(g=>g.houses.map(h=>[h,g.name] as [string,string])))
@@ -605,7 +552,21 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
       closeFixtureForm();await refresh()
     }catch(e){setError((e as Error).message)}finally{setBusy(false)}
   }
-  async function generateFixtures(e:FormEvent){e.preventDefault();const participants=generatorNames.split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);if(participants.length<2){setError('Enter at least two participants.');return}setBusy(true);setError('');try{const path=generatorFormat==='ROUND_ROBIN'?`/admin/events/${event.id}/generate/round-robin`:`/admin/events/${event.id}/generate/single-elimination`;const payload=generatorFormat==='ROUND_ROBIN'?{participants,group_name:generatorGroup}:{participants};await post(path,payload);setShowGenerator(false);setGeneratorNames('');await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  async function generateFixtures(e:FormEvent){
+    e.preventDefault();setBusy(true);setError('')
+    const participants=generatorNames.split(/[\\n,;]+/).map(x=>x.trim()).filter(Boolean)
+    if(generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&!generatorGroup){setError('Select a configured group.');setBusy(false);return}
+    if(generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='OPEN'&&participants.length<2){setError('Enter at least two teams or participants.');setBusy(false);return}
+    if(generatorFormat==='SINGLE_ELIMINATION'&&participants.length<2){setError('Enter at least two participants.');setBusy(false);return}
+    if(!generatorVenue.trim()||!generatorFirstMatchAt){setError('Enter a venue and the first match date and time.');setBusy(false);return}
+    try{
+      const path=generatorFormat==='ROUND_ROBIN'?`/admin/events/${event.id}/generate/round-robin`:`/admin/events/${event.id}/generate/single-elimination`
+      const payload=generatorFormat==='ROUND_ROBIN'
+        ?{...(event.competition_mode==='OPEN'?{participants}:{}),group_name:generatorGroup,venue:generatorVenue,first_match_at:new Date(generatorFirstMatchAt).toISOString(),interval_minutes:Number(generatorInterval),replace_drafts:replaceDrafts}
+        :{participants,venue:generatorVenue,first_match_at:new Date(generatorFirstMatchAt).toISOString(),interval_minutes:Number(generatorInterval)}
+      await post(path,payload);setShowGenerator(false);setGeneratorNames('');setReplaceDrafts(false);await refresh()
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
   async function submitResult(e:FormEvent){e.preventDefault();if(!resultFor)return;setBusy(true);setError('');try{await postIdempotent(`/admin/matches/${resultFor.id}/submit-result`,{score:{side_a:resultForm.score_a,side_b:resultForm.score_b},result_summary:resultForm.result_summary.trim()||undefined,winner:resultForm.winner});setResultFor(null);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function resultAction(id:number,action:string){setBusy(true);setError('');try{await post(`/admin/matches/${id}/${action}-result`);await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function updateMatchStatus(id:number,status:string){setBusy(true);setError('');try{await patch(`/admin/matches/${id}`,{status});await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
@@ -615,7 +576,22 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
     <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Fixtures · {event.name}</span><h2>Schedule and results</h2></div>{permissions.manage_fixtures&&<button type="button" className="button button-dark" onClick={startCreate}><Plus size={15}/> Add fixture</button>}</div>
     <div className="fixture-summary"><span>{matches.length} fixtures</span><span>{matches.filter(m=>m.result_state==='SUBMITTED').length} results need review</span><span>{matches.filter(m=>m.result_state==='PUBLISHED').length} published</span></div>
     {permissions.manage_fixtures&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>{setShowGenerator(v=>!v);setShowForm(false)}}><Table2 size={15}/> Generate tournament fixtures</button></div>}
-    {showGenerator&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={generateFixtures}><h3>Generate tournament structure</h3><div className="form-grid"><label>Format<select value={generatorFormat} onChange={e=>setGeneratorFormat(e.target.value as 'ROUND_ROBIN'|'SINGLE_ELIMINATION')}><option value="ROUND_ROBIN">Round robin / league</option><option value="SINGLE_ELIMINATION">Single elimination / knockout</option></select></label>{generatorFormat==='ROUND_ROBIN'&&<label>Group / pool<input value={generatorGroup} onChange={e=>setGeneratorGroup(e.target.value)} placeholder="Overall or Group A"/></label>}<label className="span-2">Participants, one per line or comma-separated<textarea rows={5} required value={generatorNames} onChange={e=>setGeneratorNames(e.target.value)} placeholder={event.competition_mode==='INTER_HOUSE'?'Sundarbans, Saranda, Nilgiri…':'Team A, Team B, Team C…'}/></label></div><p className="helper-copy">Round robin creates every pairing once. Knockout creates a seeded single-elimination bracket and advances winners after publication. Knockout fields must contain 2, 4, 8, 16, 32 or 64 participants. Existing fixtures must be cleared before bracket generation.</p><div className="button-row"><button type="submit" className="button button-dark" disabled={busy}>{busy?'Generating…':'Generate fixtures'} <Check size={15}/></button><button type="button" className="button button-light" onClick={()=>setShowGenerator(false)}>Cancel</button></div></form>}
+    {showGenerator&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={generateFixtures}>
+      <h3>Generate tournament fixtures</h3>
+      <p className="helper-copy">Single round-robin means every house in the selected group plays every other house exactly once. No return fixtures are created.</p>
+      <div className="form-grid">
+        <label>Format<select value={generatorFormat} onChange={e=>setGeneratorFormat(e.target.value as 'ROUND_ROBIN'|'SINGLE_ELIMINATION')}><option value="ROUND_ROBIN">Single round-robin (once per opponent)</option><option value="SINGLE_ELIMINATION">Single elimination / knockout</option></select></label>
+        {generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&<label>Group<select required value={generatorGroup} onChange={e=>setGeneratorGroup(e.target.value)}><option value="">Select group</option>{eventGroups.map(g=><option key={g.name} value={g.name}>{g.name} · {g.houses.length} houses</option>)}</select></label>}
+        {generatorFormat==='ROUND_ROBIN'&&event.competition_mode==='INTER_HOUSE'&&<div className="span-2 callout-note"><b>Participants loaded automatically:</b> {(eventGroups.find(g=>g.name===generatorGroup)?.houses||[]).join(' · ')||'Select a group to preview its assigned houses.'}</div>}
+        {(generatorFormat==='SINGLE_ELIMINATION'||event.competition_mode==='OPEN')&&<label className="span-2">Participants, one per line or comma-separated<textarea rows={4} required value={generatorNames} onChange={e=>setGeneratorNames(e.target.value)} placeholder="Team A, Team B, Team C…"/></label>}
+        <label>Venue<input required value={generatorVenue} onChange={e=>setGeneratorVenue(e.target.value)} placeholder="e.g. Main Football Ground"/></label>
+        <label>First match date and time<input required type="datetime-local" value={generatorFirstMatchAt} onChange={e=>setGeneratorFirstMatchAt(e.target.value)}/></label>
+        <label>Minutes between matches<input type="number" min="5" max="1440" step="5" value={generatorInterval} onChange={e=>setGeneratorInterval(e.target.value)}/></label>
+        {generatorFormat==='ROUND_ROBIN'&&<label className="toggle-label">Replace existing draft fixtures<input type="checkbox" checked={replaceDrafts} onChange={e=>setReplaceDrafts(e.target.checked)}/><span className="toggle-ui"/></label>}
+      </div>
+      <p className="helper-copy">The system schedules fixtures sequentially from the start time using the selected interval and venue. It will not overwrite any group containing submitted, approved or published results.</p>
+      <div className="button-row"><button type="submit" className="button button-dark" disabled={busy}>{busy?'Generating…':'Generate fixtures'} <Check size={15}/></button><button type="button" className="button button-light" onClick={()=>setShowGenerator(false)}>Cancel</button></div>
+    </form>}
     {showForm&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={saveFixture}>
       <h3>{editingId!==null?'Edit fixture':'New fixture'}</h3>
       <div className="form-grid">
@@ -649,7 +625,7 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
       </div>
     })}{!matches.length&&<div className="inline-empty">No fixtures added yet. Create the first fixture for this event.</div>}</div>}
     {event.category==='ATHLETICS'&&<AthleticsResultsManager event={event} permissions={permissions}/>}
-    {resultFor&&<div className="modal-backdrop" onClick={()=>setResultFor(null)}><form className="modal-card" onSubmit={submitResult} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" aria-label="Close result dialog" onClick={()=>setResultFor(null)}><X size={18}/></button><span className="eyebrow dark-eyebrow">Result entry</span><h2>Submit result</h2><p>{resultFor.participant_a} vs {resultFor.participant_b}</p><div className="form-grid result-score-grid"><label>{resultFor.participant_a} score<input required value={resultForm.score_a} onChange={e=>setResultForm({...resultForm,score_a:e.target.value})} placeholder="Enter score"/></label><label>{resultFor.participant_b} score<input required value={resultForm.score_b} onChange={e=>setResultForm({...resultForm,score_b:e.target.value})} placeholder="Enter score"/></label></div><label>Result summary (optional)<input value={resultForm.result_summary} onChange={e=>setResultForm({...resultForm,result_summary:e.target.value})} placeholder="Auto-generated if left blank"/></label>{event.competition_mode==='INTER_HOUSE'?<label>Winner / result<select value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}><option value="">Draw / No winner</option><option value={resultFor.participant_a}>{resultFor.participant_a} · {resultFor.participant_a_house}</option><option value={resultFor.participant_b}>{resultFor.participant_b} · {resultFor.participant_b_house}</option></select></label>:<label>Winner / leading participant<input value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}/></label>}<div className="callout-note">Submitting sends this result for verification. It will not appear publicly until approved and published.</div><button type="submit" className="button button-dark full-button" disabled={busy}>Submit for verification <ArrowRight size={15}/></button></form></div>}
+    {resultFor&&<div className="modal-backdrop" onClick={()=>setResultFor(null)}><form className="modal-card" onSubmit={submitResult} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" aria-label="Close result dialog" onClick={()=>setResultFor(null)}><X size={18}/></button><span className="eyebrow dark-eyebrow">Result entry</span><h2>Submit result</h2><p>{resultFor.participant_a} vs {resultFor.participant_b}</p><div className="form-grid result-score-grid"><label>{resultFor.participant_a} score<input required value={resultForm.score_a} onChange={e=>setResultForm({...resultForm,score_a:e.target.value})} placeholder="Enter score"/></label><label>{resultFor.participant_b} score<input required value={resultForm.score_b} onChange={e=>setResultForm({...resultForm,score_b:e.target.value})} placeholder="Enter score"/></label></div><label>Result summary (optional)<input value={resultForm.result_summary} onChange={e=>setResultForm({...resultForm,result_summary:e.target.value})} placeholder="Auto-generated if left blank"/></label>{event.competition_mode==='INTER_HOUSE'?<label>Winner / result<select value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}><option value="">Draw / No winner</option><option value={resultFor.participant_a}>{resultFor.participant_a_house && resultFor.participant_a_house.trim().toLocaleLowerCase() !== resultFor.participant_a.trim().toLocaleLowerCase() ? `${resultFor.participant_a} · ${resultFor.participant_a_house}` : resultFor.participant_a}</option><option value={resultFor.participant_b}>{resultFor.participant_b_house && resultFor.participant_b_house.trim().toLocaleLowerCase() !== resultFor.participant_b.trim().toLocaleLowerCase() ? `${resultFor.participant_b} · ${resultFor.participant_b_house}` : resultFor.participant_b}</option></select></label>:<label>Winner / leading participant<input value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}/></label>}<div className="callout-note">Submitting sends this result for verification. It will not appear publicly until approved and published.</div><button type="submit" className="button button-dark full-button" disabled={busy}>Submit for verification <ArrowRight size={15}/></button></form></div>}
     {error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}
   </div>
 }

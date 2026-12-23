@@ -4,32 +4,6 @@ const configuredBase = import.meta.env.VITE_API_BASE_URL || `${browserProtocol}/
 const API_BASE = configuredBase.replace(/\/+$/, '')
 const TOKEN_KEY = 'sports-paradox-token'
 const REQUEST_TIMEOUT_MS = 15000
-const PUBLIC_CACHE_PREFIX = 'paradox-public-cache-v1:'
-const PUBLIC_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 3
-
-function readPublicCache<T>(path: string): T | null {
-  if (!path.startsWith('/public/')) return null
-  try {
-    const raw = localStorage.getItem(PUBLIC_CACHE_PREFIX + path)
-    if (!raw) return null
-    const record = JSON.parse(raw) as { savedAt: number; value: T }
-    if (!record || typeof record.savedAt !== 'number' || Date.now() - record.savedAt > PUBLIC_CACHE_MAX_AGE_MS) return null
-    return record.value
-  } catch { return null }
-}
-function writePublicCache<T>(path: string, value: T) {
-  if (!path.startsWith('/public/')) return
-  try { localStorage.setItem(PUBLIC_CACHE_PREFIX + path, JSON.stringify({ savedAt: Date.now(), value })) } catch { /* Storage quota/private mode: network remains authoritative. */ }
-}
-export function getPublicCacheTimestamp(path: string): number | null {
-  if (!path.startsWith('/public/')) return null
-  try {
-    const raw = localStorage.getItem(PUBLIC_CACHE_PREFIX + path)
-    if (!raw) return null
-    const record = JSON.parse(raw) as { savedAt?: number }
-    return typeof record.savedAt === 'number' ? record.savedAt : null
-  } catch { return null }
-}
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const setToken = (token: string | null) => token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY)
@@ -82,17 +56,9 @@ async function performRequest<T>(path: string, options: RequestInit, attempt: nu
       throw new ApiError(message, response.status, detail)
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) notifyDataChange(method, path)
-    if (method === 'GET' && path.startsWith('/public/')) writePublicCache(path, data as T)
     return data as T
   } catch (error) {
     if (error instanceof ApiError) throw error
-    if (method === 'GET' && path.startsWith('/public/')) {
-      const cached = readPublicCache<T>(path)
-      if (cached !== null) {
-        window.dispatchEvent(new CustomEvent('sports:offline-cache-used', { detail: { path, savedAt: getPublicCacheTimestamp(path) } }))
-        return cached
-      }
-    }
     if (method === 'GET' && attempt === 0 && !externalSignal?.aborted) {
       await new Promise(resolve => window.setTimeout(resolve, 350))
       return performRequest<T>(path, options, 1)
