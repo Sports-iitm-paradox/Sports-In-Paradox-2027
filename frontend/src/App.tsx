@@ -539,8 +539,9 @@ function AdminDashboard() {
   const goToTab=(next:string,nextEvent=eventId)=>{setMobileNav(false);navigate(tabUrl(next,nextEvent))}
   const selectEvent=(next:number)=>{setEventId(next);goToTab(tab,next)}
   useEffect(()=>{if(!routeSegment||!validTabs.includes(routeSegment))navigate('/manage/overview',{replace:true})},[routeSegment,navigate])
+  useEffect(()=>{if(!getToken())navigate('/admin',{replace:true})},[navigate])
   useEffect(()=>{
-    if(!getToken()){navigate('/admin',{replace:true});return}
+    if(!getToken())return
     let active=true
     async function loadDashboard(){
       setLoading(true);setError('')
@@ -555,7 +556,7 @@ function AdminDashboard() {
     }
     void loadDashboard()
     return()=>{active=false}
-  },[navigate,loadAttempt])
+  },[loadAttempt])
   useEffect(()=>{const expired=()=>navigate('/admin',{replace:true});window.addEventListener('sports:auth-expired',expired);return()=>window.removeEventListener('sports:auth-expired',expired)},[navigate])
   useEffect(()=>{
     if(!getToken()||!overview)return
