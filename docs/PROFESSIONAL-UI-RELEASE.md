@@ -1,6 +1,6 @@
 # UI release — v1.7.0
 
-This release replaces the navy/rose treatment with the soft pastel reference system supplied by the user. It retains the existing application flows and adds a single final stylesheet layer, `frontend/src/pastel-reference-ui.css`, imported after the existing structural styles.
+Historical UI release notes. The pastel stylesheet described here was a temporary design iteration and is no longer part of the active frontend. The current source of truth is `frontend/src/styles.css`, `frontend/src/clutchtime-ui.css` and `frontend/src/production-polish.css`.
 
 ## Visual system
 

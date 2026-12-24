@@ -38,6 +38,14 @@ The repository is deployed as **two Vercel projects from the same GitHub reposit
 
 There is no Render service, Docker deployment, Firebase dependency, or other hosting service in this setup.
 
+## Source layout
+
+- `frontend/src/features/` contains user workflows grouped by product area.
+- `frontend/src/lib/` contains shared API, media and domain types.
+- `backend/app/main.py` defines the HTTP API; `backend/app/content_schema.py` owns validation for public event page content.
+- `backend/app/models.py` defines persisted entities, and `backend/app/schema.py` applies numbered database migrations.
+- `docs/` contains operational and deployment guidance. Unimported visual experiments are not shipped with the frontend.
+
 ## Local setup (Windows PowerShell)
 
 Open two PowerShell terminals from the repository root.
@@ -134,6 +142,7 @@ npm run build
 - Never commit `.env`, `.env.local`, database URLs, JWT secrets, or passwords.
 - Use a Neon **pooled** connection string for the Vercel-hosted FastAPI application. Use a **direct** connection string for the one-time schema bootstrap and administrative database commands.
 - Create events as drafts, configure page sections, add event staff, then publish when ready.
+- Create rulebook, category, route, venue, gallery and participant content as hidden drafts. Review each entry, then show it on the public page. Published entries must be hidden before their content can be edited.
 - No preselected sport names or event fixtures are shipped in the production database.
 - The 12 houses are validated server-side for Inter-house fixture and performance entries.
 - Results are not public until approved and published.

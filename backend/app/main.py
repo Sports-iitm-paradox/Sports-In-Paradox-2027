@@ -1,21 +1,22 @@
 from __future__ import annotations
-import json, re, asyncio
+import json, re, asyncio, logging
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Header
+from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, desc, text
-from sqlalchemy.exc import SQLAlchemyError, IntegrityError
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError, TimeoutError as SQLAlchemyPoolTimeout
 from sqlalchemy.orm import Session, selectinload
 
 from .config import settings, validate_runtime_settings
 from .database import get_db, SessionLocal
 from . import models
 from .security import hash_password, verify_password, create_access_token, decode_access_token
+from .content_schema import PageContentIn, PageContentPatch, SectionIn, SectionPatch, validate_page_content_metadata
 
 # Database schema is initialized explicitly with `python -m app.cli init-db` before deployment.
 app = FastAPI(
@@ -26,7 +27,7 @@ app = FastAPI(
     redoc_url=None if settings.app_env == "production" else "/redoc",
     openapi_url=None if settings.app_env == "production" else "/openapi.json",
 )
-app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Authorization", "Content-Type"], max_age=600)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Authorization", "Content-Type", "Idempotency-Key"], expose_headers=["Retry-After"], max_age=600)
 
 
 @app.middleware("http")
@@ -54,6 +55,18 @@ async def add_security_headers(request, call_next):
         response.headers["Cache-Control"] = "no-store, max-age=0, must-revalidate"
         response.headers["Pragma"] = "no-cache"
     return response
+
+
+@app.exception_handler(SQLAlchemyPoolTimeout)
+async def handle_database_pool_timeout(request: Request, exc: SQLAlchemyPoolTimeout):
+    logging.getLogger("uvicorn.error").warning(
+        "Database connection pool saturated for %s %s", request.method, request.url.path
+    )
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database is busy. Please try again shortly."},
+        headers={"Retry-After": "2", "Cache-Control": "no-store, max-age=0"},
+    )
 
 bearer = HTTPBearer(auto_error=False)
 DEPARTMENT_ROLES = {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR", "COORDINATOR", "VOLUNTEER"}
@@ -177,43 +190,50 @@ class PerformanceIn(BaseModel):
     note: str = ""
 
 class AnnouncementIn(BaseModel):
-    title: str
-    body: str
-    priority: str = "NORMAL"
-    published: bool = False
-
-class SectionIn(BaseModel):
-    title: str
-    section_type: str = "RICH_TEXT"
-    content: str = ""
-    sort_order: int = 0
-    visible: bool = True
-
-class SectionPatch(BaseModel):
-    title: str | None = None
-    section_type: str | None = None
-    content: str | None = None
-    sort_order: int | None = None
-    visible: bool | None = None
-
-
-PAGE_CONTENT_KINDS = {"CATEGORIES", "ROUTE", "GALLERY", "VENUES", "PARTICIPANTS"}
-class PageContentIn(BaseModel):
-    kind: str
     title: str = Field(min_length=1, max_length=180)
-    description: str = ""
-    url: str = ""
-    metadata: dict[str, Any] = Field(default_factory=dict)
-    sort_order: int = 0
-    visible: bool = True
+    body: str = Field(min_length=1, max_length=8000)
+    priority: Literal["NORMAL", "IMPORTANT", "URGENT"] = "NORMAL"
 
-class PageContentPatch(BaseModel):
+    @field_validator("title")
+    @classmethod
+    def title_must_not_be_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Announcement title cannot be blank")
+        return cleaned
+
+    @field_validator("body")
+    @classmethod
+    def body_must_not_be_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Announcement message cannot be blank")
+        return cleaned
+
+class AnnouncementPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=180)
-    description: str | None = None
-    url: str | None = None
-    metadata: dict[str, Any] | None = None
-    sort_order: int | None = None
-    visible: bool | None = None
+    body: str | None = Field(default=None, min_length=1, max_length=8000)
+    priority: Literal["NORMAL", "IMPORTANT", "URGENT"] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def title_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Announcement title cannot be blank")
+        return cleaned
+
+    @field_validator("body")
+    @classmethod
+    def body_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Announcement message cannot be blank")
+        return cleaned
 
 def serialize_page_content(item: models.EventPageContent):
     return {"id": item.id, "event_id": item.event_id, "kind": item.kind, "title": item.title, "description": item.description, "url": item.url, "metadata": _json(item.metadata_json, {}), "sort_order": item.sort_order, "visible": item.visible, "updated_at": item.updated_at.isoformat() if item.updated_at else None}
@@ -264,7 +284,8 @@ def serialize_performance(p: models.PerformanceResult, public: bool = False):
 
 def serialize_announcement(a: models.Announcement):
     return {"id": a.id, "event_id": a.event_id, "title": a.title, "body": a.body, "priority": a.priority,
-            "published": a.published, "created_at": a.created_at.isoformat() if a.created_at else None}
+            "published": a.published, "created_at": a.created_at.isoformat() if a.created_at else None,
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None}
 
 def log_action(db: Session, actor: models.User | None, action: str, entity_type: str, entity_id: int | None, event_id: int | None = None, detail: dict | None = None):
     db.add(models.AuditLog(actor_id=actor.id if actor else None, event_id=event_id, action=action, entity_type=entity_type,
@@ -275,10 +296,12 @@ def log_action(db: Session, actor: models.User | None, action: str, entity_type:
 def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> models.User:
     if not creds:
         raise HTTPException(status_code=401, detail="Sign in to access the management portal")
-    user_id = decode_access_token(creds.credentials)
+    user_id, token_version = decode_access_token(creds.credentials)
     user = db.get(models.User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="This account is unavailable")
+    if user.session_version != token_version:
+        raise HTTPException(status_code=401, detail="This sign-in session has expired. Please sign in again.")
     return user
 
 def is_root(user: models.User) -> bool:
@@ -310,7 +333,7 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     user = db.scalar(select(models.User).where(models.User.email == payload.email.lower().strip()))
     if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
-    return {"access_token": create_access_token(user.id), "token_type": "bearer", "user": serialize_user(user)}
+    return {"access_token": create_access_token(user.id, user.session_version), "token_type": "bearer", "user": serialize_user(user)}
 
 @app.get("/api/auth/me")
 def me(user: models.User = Depends(current_user)):
@@ -323,23 +346,85 @@ def change_password(payload: PasswordChange, user: models.User = Depends(current
     if payload.current_password == payload.new_password:
         raise HTTPException(status_code=400, detail="Choose a password different from the current one")
     user.password_hash = hash_password(payload.new_password)
+    user.session_version += 1
     log_action(db, user, "PASSWORD_CHANGED", "USER", user.id)
     db.commit()
-    return {"ok": True, "message": "Password updated"}
+    return {
+        "ok": True,
+        "message": "Password updated. Other sign-in sessions were revoked.",
+        "access_token": create_access_token(user.id, user.session_version),
+        "token_type": "bearer",
+    }
 
 # ----- Public portal: no authentication -----
 @app.get("/api/public/houses")
 def public_houses():
     return [{"name": name, "slug": name.casefold()} for name in HOUSE_NAMES]
 
+def serialize_public_fixture(match: models.Match):
+    return {
+        **serialize_match(match, public=True),
+        "event_name": match.event.name,
+        "event_slug": match.event.slug,
+        "sport_type": match.event.sport_type,
+        "category": match.event.category,
+        "competition_mode": match.event.competition_mode or "OPEN",
+    }
+
+
+@app.get("/api/public/home")
+def public_home(db: Session = Depends(get_db)):
+    """Load the public portal's primary feeds with one short-lived DB session."""
+    events = db.scalars(
+        select(models.Event)
+        .options(selectinload(models.Event.sections), selectinload(models.Event.page_content))
+        .where(models.Event.published.is_(True))
+        .order_by(models.Event.category, models.Event.name)
+    ).all()
+    fixtures = db.scalars(
+        select(models.Match)
+        .join(models.Event)
+        .options(selectinload(models.Match.event))
+        .where(models.Event.published.is_(True), models.Match.status != "DRAFT")
+        .order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc())
+        .limit(101)
+    ).all()
+    announcements = db.scalars(
+        select(models.Announcement)
+        .join(models.Event)
+        .options(selectinload(models.Announcement.event))
+        .where(models.Announcement.published.is_(True), models.Event.published.is_(True))
+        .order_by(desc(models.Announcement.created_at))
+        .limit(30)
+    ).all()
+    return {
+        "events": [serialize_event(event) for event in events],
+        "fixtures": [serialize_public_fixture(match) for match in fixtures[:100]],
+        "fixture_has_more": len(fixtures) > 100,
+        "announcements": [
+            {**serialize_announcement(item), "event_name": item.event.name, "event_slug": item.event.slug}
+            for item in announcements
+        ],
+    }
+
+
 @app.get("/api/public/events")
 def public_events(db: Session = Depends(get_db)):
-    events = db.scalars(select(models.Event).where(models.Event.published.is_(True)).order_by(models.Event.category, models.Event.name)).all()
+    events = db.scalars(
+        select(models.Event)
+        .options(selectinload(models.Event.sections), selectinload(models.Event.page_content))
+        .where(models.Event.published.is_(True))
+        .order_by(models.Event.category, models.Event.name)
+    ).all()
     return [serialize_event(e) for e in events]
 
 @app.get("/api/public/events/{slug}")
 def public_event(slug: str, db: Session = Depends(get_db)):
-    event = db.scalar(select(models.Event).options(selectinload(models.Event.sections)).where(models.Event.slug == slug, models.Event.published.is_(True)))
+    event = db.scalar(
+        select(models.Event)
+        .options(selectinload(models.Event.sections), selectinload(models.Event.page_content))
+        .where(models.Event.slug == slug, models.Event.published.is_(True))
+    )
     if not event: raise HTTPException(status_code=404, detail="Event not found")
     data = serialize_event(event)
     data["matches"] = [serialize_match(m, public=True) for m in db.scalars(select(models.Match).where(models.Match.event_id == event.id, models.Match.status != "DRAFT").order_by(models.Match.scheduled_at)).all()]
@@ -356,7 +441,7 @@ def public_event(slug: str, db: Session = Depends(get_db)):
     return data
 
 @app.get("/api/public/fixtures")
-def public_fixtures(db: Session = Depends(get_db)):
+def public_fixtures(limit: int = Query(default=100, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), db: Session = Depends(get_db)):
     """Public fixture feed for the match centre. Result details are redacted until published."""
     rows = db.scalars(
         select(models.Match)
@@ -364,19 +449,10 @@ def public_fixtures(db: Session = Depends(get_db)):
         .options(selectinload(models.Match.event))
         .where(models.Event.published.is_(True), models.Match.status != "DRAFT")
         .order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc())
-        .limit(100)
+        .limit(limit)
+        .offset(offset)
     ).all()
-    return [
-        {
-            **serialize_match(match, public=True),
-            "event_name": match.event.name,
-            "event_slug": match.event.slug,
-            "sport_type": match.event.sport_type,
-            "category": match.event.category,
-            "competition_mode": match.event.competition_mode or "OPEN",
-        }
-        for match in rows
-    ]
+    return [serialize_public_fixture(match) for match in rows]
 
 
 @app.get("/api/public/matches/{match_id}")
@@ -426,15 +502,18 @@ async def public_stream(request: Request, last_event_id: int = 0):
         while asyncio.get_running_loop().time() < deadline:
             if await request.is_disconnected():
                 break
-            db = SessionLocal()
-            try:
-                rows = db.scalars(select(models.PlatformEvent).where(models.PlatformEvent.id > cursor).order_by(models.PlatformEvent.id).limit(100)).all()
-                for row in rows:
-                    cursor = row.id
-                    payload = json.dumps({"refresh": True})
-                    yield f"id: {row.id}\nevent: change\ndata: {payload}\n\n"
-            finally:
-                db.close()
+            with SessionLocal() as db:
+                event_ids = db.scalars(
+                    select(models.PlatformEvent.id)
+                    .where(models.PlatformEvent.id > cursor)
+                    .order_by(models.PlatformEvent.id)
+                    .limit(100)
+                ).all()
+            # Release the pooled connection before yielding to a potentially slow client.
+            for event_id in event_ids:
+                cursor = event_id
+                payload = json.dumps({"refresh": True})
+                yield f"id: {event_id}\nevent: change\ndata: {payload}\n\n"
             yield ": keep-alive\n\n"
             await asyncio.sleep(1.5)
 
@@ -445,7 +524,11 @@ async def public_stream(request: Request, last_event_id: int = 0):
 # ----- Admin overview and user management -----
 @app.get("/api/admin/overview")
 def admin_overview(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
-    events = db.scalars(select(models.Event).order_by(models.Event.name)).all()
+    events = db.scalars(
+        select(models.Event)
+        .options(selectinload(models.Event.sections), selectinload(models.Event.page_content))
+        .order_by(models.Event.name)
+    ).all()
     visible_events = [e for e in events if is_root(user) or assignments_for(user, e.id, db)]
     event_ids = [e.id for e in visible_events]
     matches = db.scalars(select(models.Match).where(models.Match.event_id.in_(event_ids))).all() if event_ids else []
@@ -590,7 +673,7 @@ def patch_event(event_id: int, payload: EventPatch, user: models.User = Depends(
     require_event_permission(user, event_id, "edit_content", db)
     event = db.get(models.Event, event_id)
     if not event: raise HTTPException(404, "Event not found")
-    changes = payload.model_dump(exclude_unset=True)
+    changes = {field: value for field, value in payload.model_dump(exclude_unset=True).items() if value is not None}
     next_mode = changes.get("competition_mode", event.competition_mode or "OPEN")
     if next_mode not in COMPETITION_MODES:
         raise HTTPException(422, "Competition format must be INTER_HOUSE or OPEN")
@@ -622,7 +705,9 @@ def patch_section(section_id: int, payload: SectionPatch, user: models.User = De
     section = db.get(models.CustomSection, section_id)
     if not section: raise HTTPException(404, "Section not found")
     require_event_permission(user, section.event_id, "manage_sections", db)
-    changes = payload.model_dump(exclude_unset=True)
+    changes = {key: value for key, value in payload.model_dump(exclude_unset=True).items() if value is not None}
+    if not changes:
+        raise HTTPException(422, "Provide at least one custom section field to update")
     for key, value in changes.items(): setattr(section, key, value)
     log_action(db, user, "SECTION_UPDATED", "SECTION", section.id, section.event_id, {"fields": list(changes)}); db.commit(); db.refresh(section)
     return {"id": section.id, "title": section.title, "section_type": section.section_type, "content": section.content, "sort_order": section.sort_order, "visible": section.visible}
@@ -639,19 +724,14 @@ def delete_section(section_id: int, user: models.User = Depends(current_user), d
 @app.post("/api/admin/events/{event_id}/page-content")
 def create_page_content(event_id: int, payload: PageContentIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     require_event_permission(user, event_id, "manage_sections", db)
-    kind = payload.kind.strip().upper()
-    if kind not in PAGE_CONTENT_KINDS:
-        raise HTTPException(422, f"Unsupported event page content type: {kind}")
+    kind = payload.kind
+    try:
+        metadata = validate_page_content_metadata(kind, payload.metadata)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
     data = payload.model_dump(); data.pop("metadata"); data["kind"] = kind
-    item = models.EventPageContent(event_id=event_id, metadata_json=json.dumps(payload.metadata), **data)
+    item = models.EventPageContent(event_id=event_id, metadata_json=json.dumps(metadata), **data)
     db.add(item)
-    event = db.get(models.Event, event_id)
-    cfg = _json(event.page_config, {})
-    modules = list(dict.fromkeys(cfg.get("modules", [])))
-    module = "RULES" if kind == "RULES" else kind
-    if module not in modules: modules.append(module)
-    cfg["modules"] = modules
-    event.page_config = json.dumps(cfg)
     db.flush(); log_action(db, user, "PAGE_CONTENT_CREATED", kind, item.id, event_id); db.commit(); db.refresh(item)
     return serialize_page_content(item)
 
@@ -661,7 +741,42 @@ def patch_page_content(content_id: int, payload: PageContentPatch, user: models.
     if not item: raise HTTPException(404, "Event page content not found")
     require_event_permission(user, item.event_id, "manage_sections", db)
     changes = payload.model_dump(exclude_unset=True)
+    if "metadata" in changes and changes["metadata"] is None:
+        changes["metadata"] = {}
+    changes = {key: value for key, value in changes.items() if value is not None or key == "metadata"}
+    if not changes:
+        raise HTTPException(422, "Provide at least one event page field to update")
+    content_changes = set(changes) - {"visible"}
+    if item.visible and content_changes:
+        raise HTTPException(409, "Hide this entry from the public page before editing it")
+    if changes.get("visible") is True and content_changes:
+        raise HTTPException(409, "Save draft changes before showing this entry on the public page")
+    if item.kind == "GALLERY" and changes.get("url") == "":
+        raise HTTPException(422, "Gallery entries need an image URL")
+    if "metadata" in changes:
+        changes["metadata"] = changes["metadata"] or {}
+        try:
+            changes["metadata"] = validate_page_content_metadata(item.kind, changes["metadata"])
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
     for key, value in changes.items(): setattr(item, "metadata_json" if key == "metadata" else key, json.dumps(value) if key == "metadata" else value)
+    if "visible" in changes:
+        event = db.get(models.Event, item.event_id)
+        cfg = _json(event.page_config, {})
+        modules = list(dict.fromkeys(cfg.get("modules", [])))
+        if item.visible and item.kind not in modules:
+            modules.append(item.kind)
+        elif not item.visible:
+            other_visible = db.scalar(select(models.EventPageContent.id).where(
+                models.EventPageContent.event_id == item.event_id,
+                models.EventPageContent.kind == item.kind,
+                models.EventPageContent.visible.is_(True),
+                models.EventPageContent.id != item.id,
+            ).limit(1))
+            if other_visible is None:
+                modules = [module for module in modules if module != item.kind]
+        cfg["modules"] = modules
+        event.page_config = json.dumps(cfg)
     log_action(db, user, "PAGE_CONTENT_UPDATED", item.kind, item.id, item.event_id, {"fields": list(changes)})
     db.commit(); db.refresh(item); return serialize_page_content(item)
 
@@ -670,6 +785,18 @@ def delete_page_content(content_id: int, user: models.User = Depends(current_use
     item = db.get(models.EventPageContent, content_id)
     if not item: raise HTTPException(404, "Event page content not found")
     require_event_permission(user, item.event_id, "manage_sections", db)
+    if item.visible:
+        event = db.get(models.Event, item.event_id)
+        cfg = _json(event.page_config, {})
+        other_visible = db.scalar(select(models.EventPageContent.id).where(
+            models.EventPageContent.event_id == item.event_id,
+            models.EventPageContent.kind == item.kind,
+            models.EventPageContent.visible.is_(True),
+            models.EventPageContent.id != item.id,
+        ).limit(1))
+        if other_visible is None:
+            cfg["modules"] = [module for module in cfg.get("modules", []) if module != item.kind]
+            event.page_config = json.dumps(cfg)
     log_action(db, user, "PAGE_CONTENT_DELETED", item.kind, item.id, item.event_id); db.delete(item); db.commit(); return {"ok": True}
 
 # ----- Fixture and result management -----
@@ -923,6 +1050,8 @@ def submit_result(match_id: int, payload: ResultIn, idempotency_key: str | None 
                 winner = match.participant_b
             else:
                 raise HTTPException(422, "Winner must match one of the fixture participants or their house, or be left blank for a draw")
+    elif winner and winner not in {match.participant_a, match.participant_b}:
+        raise HTTPException(422, "Winner must match one of the fixture participants, or be left blank for a draw")
     match.score = json.dumps(payload.score); match.result_summary = payload.result_summary; match.winner = winner
     match.result_state = "SUBMITTED"; match.submitted_by = user.id; match.approved_by = None
     match.status = "RESULT_SUBMITTED"
@@ -1054,8 +1183,25 @@ def admin_announcements(event_id: int, user: models.User = Depends(current_user)
 @app.post("/api/admin/events/{event_id}/announcements")
 def create_announcement(event_id: int, payload: AnnouncementIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
     require_event_permission(user, event_id, "manage_announcements", db)
-    announcement = models.Announcement(event_id=event_id, created_by=user.id, **payload.model_dump())
+    announcement = models.Announcement(event_id=event_id, created_by=user.id, **payload.model_dump(), published=False)
     db.add(announcement); db.flush(); log_action(db, user, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", announcement.id, event_id); db.commit(); db.refresh(announcement)
+    return serialize_announcement(announcement)
+
+@app.patch("/api/admin/announcements/{announcement_id}")
+def update_announcement(announcement_id: int, payload: AnnouncementPatch, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    announcement = db.get(models.Announcement, announcement_id)
+    if not announcement: raise HTTPException(404, "Announcement not found")
+    require_event_permission(user, announcement.event_id, "manage_announcements", db)
+    if announcement.published:
+        raise HTTPException(409, "Withdraw this announcement before editing it")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Provide at least one announcement field to update")
+    for field, value in changes.items():
+        if value is not None:
+            setattr(announcement, field, value)
+    log_action(db, user, "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT", announcement.id, announcement.event_id, {"fields": sorted(changes)})
+    db.commit(); db.refresh(announcement)
     return serialize_announcement(announcement)
 
 @app.patch("/api/admin/announcements/{announcement_id}/publish")
@@ -1066,6 +1212,27 @@ def publish_announcement(announcement_id: int, user: models.User = Depends(curre
     announcement.published = True
     log_action(db, user, "ANNOUNCEMENT_PUBLISHED", "ANNOUNCEMENT", announcement.id, announcement.event_id); db.commit()
     return serialize_announcement(announcement)
+
+@app.patch("/api/admin/announcements/{announcement_id}/unpublish")
+def unpublish_announcement(announcement_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    announcement = db.get(models.Announcement, announcement_id)
+    if not announcement: raise HTTPException(404, "Announcement not found")
+    require_event_permission(user, announcement.event_id, "publish", db)
+    if not announcement.published:
+        return serialize_announcement(announcement)
+    announcement.published = False
+    log_action(db, user, "ANNOUNCEMENT_WITHDRAWN", "ANNOUNCEMENT", announcement.id, announcement.event_id); db.commit(); db.refresh(announcement)
+    return serialize_announcement(announcement)
+
+@app.delete("/api/admin/announcements/{announcement_id}", status_code=204)
+def delete_announcement(announcement_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    announcement = db.get(models.Announcement, announcement_id)
+    if not announcement: raise HTTPException(404, "Announcement not found")
+    require_event_permission(user, announcement.event_id, "manage_announcements", db)
+    if announcement.published:
+        raise HTTPException(409, "Withdraw this announcement before deleting it")
+    log_action(db, user, "ANNOUNCEMENT_DELETED", "ANNOUNCEMENT", announcement.id, announcement.event_id)
+    db.delete(announcement); db.commit()
 
 @app.get("/api/admin/audit")
 def audit_logs(user: models.User = Depends(current_user), db: Session = Depends(get_db)):

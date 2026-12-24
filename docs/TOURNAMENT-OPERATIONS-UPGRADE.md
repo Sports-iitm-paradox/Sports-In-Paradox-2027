@@ -16,12 +16,17 @@ The public portal now opens a Server-Sent Events (SSE) connection at `/api/publi
 
 The existing visibility refresh and periodic refresh remain as recovery paths when the stream is unavailable. SSE is one-way server-to-browser delivery; authenticated coordinator writes continue to use HTTPS API requests. This implementation is not a WebSocket service and does not yet establish a measured capacity for thousands of concurrent viewers. The durable database polling stream is a transitional design; production-scale fan-out should move to a managed pub/sub layer (for example, a dedicated Redis-compatible service or managed realtime provider) before the event-day traffic test.
 
+## Database connection use
+
+The public home page reads events, fixtures and announcements through one `GET /api/public/home` request and one short-lived SQLAlchemy session. The existing individual public feed endpoints remain available for direct consumers. The SSE feed reads only event IDs and closes its database session before yielding data to the browser, so slow clients do not hold pooled connections while receiving updates. If the bounded database pool is still saturated, the API returns `503` with `Retry-After` instead of an unhandled server error; GET clients retry once.
+
 ## Tournament generation and command centre
 
 - `POST /api/admin/events/{event_id}/generate/round-robin` creates a single round-robin fixture set using the circle method, supports odd participant counts with a bye, validates official house names for Inter-house events, and refuses to overwrite fixtures with results. Existing draft fixtures require explicit `replace_drafts: true`.
 - `POST /api/admin/events/{event_id}/generate/single-elimination` creates a seeded knockout tree for power-of-two fields (2–64 entrants). Publishing a match result advances its winner into the linked next-round slot. A knockout match cannot be published without a winner. Non-power-of-two fields/byes and double-elimination formats are not yet automated.
 - `GET /api/admin/command-centre` returns the authorised user's live matches, pending results, upcoming fixtures, same-venue/same-minute conflicts, and draft announcement count.
 - `GET /api/admin/events/{event_id}/matches` accepts `limit` (1–250) and `offset` parameters.
+- Public fixture feeds are paged in batches of up to 100. The home feed indicates whether more pages exist; the match centre fetches additional batches only when a visitor asks for them.
 - Result submission accepts an `Idempotency-Key` header. Repeated submissions with the same key replay the first response, while a new submission is rejected if the match already has a result in review or publication.
 
 Standings continue to be derived from published results and the event's scoring configuration. Sport-specific tie-break rules, automatic group-to-knockout qualification, seeded byes and double-elimination formats are not yet automated and must be configured as a separate format-specific workflow.
@@ -36,7 +41,7 @@ The result form now has two labelled score fields and an optional summary that i
 
 ## Database update required
 
-The new `matches.group_name` column is added by the existing schema initializer. After deploying this release, run once from a trusted local machine with the Neon **direct** connection URL in `backend/.env`:
+Schema updates are tracked in `schema_migrations` and applied forward once by `init-db`. Revisions 1 and 2 add legacy compatibility/session revocation fields and announcement edit timestamps while preserving existing accounts and tournament data. After deploying this release, run once from a trusted local machine with the Neon **direct** connection URL in `backend/.env`:
 
 ```powershell
 cd backend
@@ -45,6 +50,8 @@ python -m app.cli init-db
 ```
 
 Do not run `clear-data`. This update preserves all existing users, events, fixtures and results.
+
+Changing an account password increments its session version. Previously issued access tokens stop working, and the current browser receives a replacement token so the user can continue working.
 
 ## Event group assignment and poster layout
 
@@ -56,4 +63,8 @@ Event artwork is presented as a compact poster card at the top-right of the even
 
 ## Event page content workflow
 
-Use the dedicated **Page content** admin workspace to manage participant-facing information. It supports rulebook links (including Google Drive share links) and custom content blocks for text/instructions, links, images and tables. Each block can be edited, hidden from the public page or deleted. The **Event page** workspace remains for event identity, poster, publishing state and module visibility.
+Use the dedicated **Page content** admin workspace to manage participant-facing information. Rulebooks use the document fields and remain hidden drafts until shown on the public page. Categories, routes, venues, gallery items and participant entries have their own metadata fields, validated by `backend/app/content_schema.py` and stored in event-scoped `event_page_content` rows. New entries are hidden drafts; review them, then choose **Show on page**. Hide a visible entry before editing it. Gallery entries require an image URL. Older custom blocks remain available for compatibility, but new content should use the structured manager.
+
+## Announcement lifecycle
+
+Announcements follow a draft → published → withdrawn workflow. Event managers can edit and delete drafts. Publishing rights control both publishing and withdrawal; a published notice must be withdrawn before it can be edited or deleted. Mutations are written to the audit log and publish changes through the durable event feed. Titles are limited to 180 characters, messages to 8,000 characters, and priority is restricted to Normal, Important or Urgent.
