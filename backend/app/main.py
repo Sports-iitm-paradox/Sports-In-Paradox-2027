@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select, desc, text, or_, func, union_all, literal, cast, null, String
+from sqlalchemy import select, desc, text, or_, func, union_all, literal, cast, null, String, Integer
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, TimeoutError as SQLAlchemyPoolTimeout
 from sqlalchemy.orm import Session, selectinload
 
