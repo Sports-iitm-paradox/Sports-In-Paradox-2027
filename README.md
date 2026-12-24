@@ -42,6 +42,7 @@ There is no Render service, Docker deployment, Firebase dependency, or other hos
 
 - `frontend/src/features/` contains user workflows grouped by product area.
 - `frontend/src/lib/` contains shared API, media and domain types.
+- `frontend/src/admin-layout.css` defines shared admin spacing, card alignment and responsive breakpoints; the earlier stylesheets provide base and brand rules.
 - `backend/app/main.py` defines the HTTP API; `backend/app/content_schema.py` owns validation for public event page content.
 - `backend/app/models.py` defines persisted entities, and `backend/app/schema.py` applies numbered database migrations.
 - `docs/` contains operational and deployment guidance. Unimported visual experiments are not shipped with the frontend.

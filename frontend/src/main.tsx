@@ -6,6 +6,7 @@ import { startRealtimeFeed } from './lib/api'
 import './styles.css'
 import './clutchtime-ui.css'
 import './production-polish.css'
+import './admin-layout.css'
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

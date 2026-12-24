@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, desc, text
+from sqlalchemy import select, desc, text, or_, func
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, TimeoutError as SQLAlchemyPoolTimeout
 from sqlalchemy.orm import Session, selectinload
 
@@ -394,8 +394,8 @@ def public_home(db: Session = Depends(get_db)):
         .join(models.Event)
         .options(selectinload(models.Announcement.event))
         .where(models.Announcement.published.is_(True), models.Event.published.is_(True))
-        .order_by(desc(models.Announcement.created_at))
-        .limit(30)
+        .order_by(desc(models.Announcement.created_at), desc(models.Announcement.id))
+        .limit(31)
     ).all()
     return {
         "events": [serialize_event(event) for event in events],
@@ -403,8 +403,9 @@ def public_home(db: Session = Depends(get_db)):
         "fixture_has_more": len(fixtures) > 100,
         "announcements": [
             {**serialize_announcement(item), "event_name": item.event.name, "event_slug": item.event.slug}
-            for item in announcements
+            for item in announcements[:30]
         ],
+        "announcement_has_more": len(announcements) > 30,
     }
 
 
@@ -427,8 +428,82 @@ def public_event(slug: str, db: Session = Depends(get_db)):
     )
     if not event: raise HTTPException(status_code=404, detail="Event not found")
     data = serialize_event(event)
-    data["matches"] = [serialize_match(m, public=True) for m in db.scalars(select(models.Match).where(models.Match.event_id == event.id, models.Match.status != "DRAFT").order_by(models.Match.scheduled_at)).all()]
-    data["announcements"] = [serialize_announcement(a) for a in db.scalars(select(models.Announcement).where(models.Announcement.event_id == event.id, models.Announcement.published.is_(True)).order_by(desc(models.Announcement.created_at))).all()]
+    matches = db.scalars(
+        select(models.Match).where(models.Match.event_id == event.id, models.Match.status != "DRAFT")
+        .order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc()).limit(51)
+    ).all()
+    data["matches"] = [serialize_match(m, public=True) for m in matches[:50]]
+    data["matches_has_more"] = len(matches) > 50
+    data["matches_count"] = db.scalar(select(func.count()).select_from(models.Match).where(models.Match.event_id == event.id, models.Match.status != "DRAFT")) or 0
+    data["published_results_count"] = db.scalar(select(func.count()).select_from(models.Match).where(models.Match.event_id == event.id, models.Match.result_state == "PUBLISHED")) or 0
+    announcements = db.scalars(
+        select(models.Announcement).where(models.Announcement.event_id == event.id, models.Announcement.published.is_(True))
+        .order_by(desc(models.Announcement.created_at), desc(models.Announcement.id)).limit(31)
+    ).all()
+    data["announcements"] = [serialize_announcement(a) for a in announcements[:30]]
+    data["announcements_has_more"] = len(announcements) > 30
+
+    # Standings are calculated from all published results but returned as a
+    # compact aggregate, so event pages do not need to download every fixture.
+    scoring = _json(event.scoring_config, {})
+    if not isinstance(scoring, dict):
+        scoring = {}
+    page_config = _json(event.page_config, {})
+    try:
+        points_per_win = float(scoring.get("points_per_win", 3))
+    except (TypeError, ValueError):
+        points_per_win = 3
+    try:
+        points_per_draw = float(scoring.get("points_per_draw", 1))
+    except (TypeError, ValueError):
+        points_per_draw = 1
+    house_groups = page_config.get("house_groups", []) if isinstance(page_config, dict) else []
+    house_to_group: dict[str, str] = {}
+    standing_groups: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def standing_row(rows: dict[str, dict[str, Any]], team: str):
+        if team not in rows:
+            rows[team] = {"team": team, "played": 0, "won": 0, "drawn": 0, "lost": 0, "points": 0}
+        return rows[team]
+
+    if (event.competition_mode or "OPEN") == "INTER_HOUSE" and isinstance(house_groups, list):
+        for group in house_groups:
+            if not isinstance(group, dict) or not isinstance(group.get("houses"), list):
+                continue
+            group_name = str(group.get("name") or "Overall")
+            rows = standing_groups.setdefault(group_name, {})
+            for house in group["houses"]:
+                canonical = canonical_house_name(str(house)) or str(house)
+                house_to_group[canonical] = group_name
+                standing_row(rows, canonical)
+    published_matches = db.scalars(
+        select(models.Match).where(models.Match.event_id == event.id, models.Match.result_state == "PUBLISHED")
+    ).all()
+    for match in published_matches:
+        if not match.participant_a or not match.participant_b:
+            continue
+        if (event.competition_mode or "OPEN") == "INTER_HOUSE":
+            team_a = canonical_house_name(match.participant_a_house) or canonical_house_name(match.participant_a) or match.participant_a
+            team_b = canonical_house_name(match.participant_b_house) or canonical_house_name(match.participant_b) or match.participant_b
+        else:
+            team_a, team_b = match.participant_a, match.participant_b
+        assigned_a, assigned_b = house_to_group.get(team_a), house_to_group.get(team_b)
+        inferred_group = assigned_a if assigned_a and assigned_a == assigned_b else "Overall"
+        group_name = (match.group_name or inferred_group).strip() or "Overall"
+        rows = standing_groups.setdefault(group_name, {})
+        row_a, row_b = standing_row(rows, team_a), standing_row(rows, team_b)
+        row_a["played"] += 1; row_b["played"] += 1
+        if match.winner in {match.participant_a, team_a}:
+            row_a["won"] += 1; row_a["points"] += points_per_win; row_b["lost"] += 1
+        elif match.winner in {match.participant_b, team_b}:
+            row_b["won"] += 1; row_b["points"] += points_per_win; row_a["lost"] += 1
+        else:
+            row_a["drawn"] += 1; row_b["drawn"] += 1
+            row_a["points"] += points_per_draw; row_b["points"] += points_per_draw
+    data["standings"] = [
+        {"name": name, "rows": sorted(rows.values(), key=lambda row: (-row["points"], -row["won"], -row["drawn"], row["team"].casefold()))}
+        for name, rows in sorted(standing_groups.items())
+    ]
     performances = db.scalars(select(models.PerformanceResult).where(models.PerformanceResult.event_id == event.id, models.PerformanceResult.result_state == "PUBLISHED").order_by(models.PerformanceResult.category_name)).all()
     grouped: dict[str, list[models.PerformanceResult]] = {}
     for p in performances: grouped.setdefault(p.category_name, []).append(p)
@@ -439,6 +514,23 @@ def public_event(slug: str, db: Session = Depends(get_db)):
         for rank, row in enumerate(rows, 1):
             item = serialize_performance(row, public=True); item["rank"] = rank; data["performances"].append(item)
     return data
+
+
+@app.get("/api/public/events/{slug}/matches")
+def public_event_matches(
+    slug: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+):
+    event = db.scalar(select(models.Event.id).where(models.Event.slug == slug, models.Event.published.is_(True)))
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    rows = db.scalars(
+        select(models.Match).where(models.Match.event_id == event, models.Match.status != "DRAFT")
+        .order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc()).limit(limit).offset(offset)
+    ).all()
+    return [serialize_match(match, public=True) for match in rows]
 
 @app.get("/api/public/fixtures")
 def public_fixtures(limit: int = Query(default=100, ge=1, le=100), offset: int = Query(default=0, ge=0, le=100000), db: Session = Depends(get_db)):
@@ -474,8 +566,26 @@ def public_match_detail(match_id: int, db: Session = Depends(get_db)):
     }
 
 @app.get("/api/public/announcements")
-def public_announcements(db: Session = Depends(get_db)):
-    rows = db.scalars(select(models.Announcement).join(models.Event).where(models.Announcement.published.is_(True), models.Event.published.is_(True)).order_by(desc(models.Announcement.created_at)).limit(30)).all()
+def public_announcements(
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=100),
+    priority: str = Query(default="", max_length=20),
+    event_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+):
+    query = select(models.Announcement).join(models.Event).options(selectinload(models.Announcement.event)).where(
+        models.Announcement.published.is_(True), models.Event.published.is_(True)
+    )
+    search = q.strip()
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(or_(models.Announcement.title.ilike(pattern), models.Announcement.body.ilike(pattern), models.Event.name.ilike(pattern)))
+    if priority.strip():
+        query = query.where(models.Announcement.priority == priority.strip().upper())
+    if event_id is not None:
+        query = query.where(models.Announcement.event_id == event_id)
+    rows = db.scalars(query.order_by(desc(models.Announcement.created_at), desc(models.Announcement.id)).limit(limit).offset(offset)).all()
     return [{**serialize_announcement(a), "event_name": a.event.name, "event_slug": a.event.slug} for a in rows]
 
 # ----- Durable server-sent event feed -----
@@ -940,10 +1050,28 @@ def generate_round_robin(event_id: int, payload: RoundRobinIn, user: models.User
             "participants": participants, "matches": [serialize_match(m) for m in created]}
 
 @app.get("/api/admin/events/{event_id}/matches")
-def admin_matches(event_id: int, limit: int = 100, offset: int = 0, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+def admin_matches(
+    event_id: int,
+    limit: int = Query(default=100, ge=1, le=250),
+    offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=100),
+    status_filter: str = Query(default="", alias="status", max_length=30),
+    result_state: str = Query(default="", max_length=30),
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     require_event_permission(user, event_id, "view", db)
-    limit = min(max(limit, 1), 250); offset = max(offset, 0)
-    return [serialize_match(m) for m in db.scalars(select(models.Match).where(models.Match.event_id == event_id).order_by(models.Match.scheduled_at).limit(limit).offset(offset)).all()]
+    query = select(models.Match).where(models.Match.event_id == event_id)
+    search = q.strip()
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(or_(models.Match.title.ilike(pattern), models.Match.round_name.ilike(pattern), models.Match.group_name.ilike(pattern), models.Match.category_name.ilike(pattern), models.Match.participant_a.ilike(pattern), models.Match.participant_b.ilike(pattern), models.Match.venue.ilike(pattern)))
+    if status_filter.strip():
+        query = query.where(models.Match.status == status_filter.strip().upper())
+    if result_state.strip():
+        query = query.where(models.Match.result_state == result_state.strip().upper())
+    rows = db.scalars(query.order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc()).limit(limit).offset(offset)).all()
+    return [serialize_match(m) for m in rows]
 
 @app.post("/api/admin/events/{event_id}/matches")
 def create_match(event_id: int, payload: MatchIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1176,9 +1304,30 @@ def reject_performance(performance_id: int, user: models.User = Depends(current_
 
 # ----- Announcements and audit -----
 @app.get("/api/admin/events/{event_id}/announcements")
-def admin_announcements(event_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+def admin_announcements(
+    event_id: int,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=100),
+    status_filter: str = Query(default="", alias="status", max_length=20),
+    priority: str = Query(default="", max_length=20),
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     require_event_permission(user, event_id, "view", db)
-    return [serialize_announcement(a) for a in db.scalars(select(models.Announcement).where(models.Announcement.event_id == event_id).order_by(desc(models.Announcement.created_at))).all()]
+    query = select(models.Announcement).where(models.Announcement.event_id == event_id)
+    search = q.strip()
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(or_(models.Announcement.title.ilike(pattern), models.Announcement.body.ilike(pattern)))
+    if status_filter.strip().lower() == "published":
+        query = query.where(models.Announcement.published.is_(True))
+    elif status_filter.strip().lower() == "draft":
+        query = query.where(models.Announcement.published.is_(False))
+    if priority.strip():
+        query = query.where(models.Announcement.priority == priority.strip().upper())
+    rows = db.scalars(query.order_by(desc(models.Announcement.created_at), desc(models.Announcement.id)).limit(limit).offset(offset)).all()
+    return [serialize_announcement(a) for a in rows]
 
 @app.post("/api/admin/events/{event_id}/announcements")
 def create_announcement(event_id: int, payload: AnnouncementIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):

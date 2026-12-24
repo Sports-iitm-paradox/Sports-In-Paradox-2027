@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, FormEvent } from 'react'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Award, Bell, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, Clock3, Footprints, Home, LayoutDashboard, FileText, LogIn, LogOut, Menu, Newspaper, Plus, Search, Shield, SlidersHorizontal, Table2, Trophy, Users, X } from 'lucide-react'
 import { del, get, getToken, patch, post, postIdempotent, setToken } from './lib/api'
@@ -20,6 +20,7 @@ function App() {
     <NetworkStatus/>
     <Routes>
     <Route path="/" element={<PublicHome/>}/>
+    <Route path="/announcements" element={<PublicAnnouncementsPage/>}/>
     <Route path="/events/:slug" element={<PublicEventPage/>}/>
     <Route path="/matches/:matchId" element={<PublicMatchPage/>}/>
     <Route path="/admin" element={<AdminLogin/>}/>
@@ -79,7 +80,7 @@ function PublicHome() {
     let active = true
     const refresh = async (initial = false) => {
       try {
-        const home = await get<{events:Event[];announcements:Announcement[];fixtures:PublicFixture[];fixture_has_more?:boolean}>('/public/home')
+        const home = await get<{events:Event[];announcements:Announcement[];fixtures:PublicFixture[];fixture_has_more?:boolean;announcement_has_more?:boolean}>('/public/home')
         if (!active) return
         setEvents(home.events);setUpdates(home.announcements);setFixtures(home.fixtures)
         setFixtureHasMore(home.fixture_has_more ?? home.fixtures.length===100)
@@ -169,9 +170,57 @@ function PublicHome() {
         {loading?<div className="loading-block">Loading competitions <span className="loader"/></div>:eventsError?<div className="error-block">{eventsError}<p>Competitions will retry automatically when the connection is available.</p></div>:categories.map(cat=>{const group=filteredEvents.filter(e=>e.category===cat);if(!group.length)return null;return <div className="category-group" key={cat}><div className="category-title"><span>{categoryLabel[cat]}</span><span>{group.length} competitions</span></div><div className="event-grid">{group.map(event=><EventCard event={event} key={event.id}/>)}</div></div>})}
         {!loading&&!eventsError&&events.length===0&&<div className="empty-state public-empty-state"><b>No competitions published yet.</b><p>The Sports Department will add event information and fixtures here.</p></div>}{!loading&&!eventsError&&events.length>0&&filteredEvents.length===0&&<div className="empty-state"><b>No competitions found.</b><p>Try another search or clear the selected category.</p><button type="button" className="mini-action" onClick={()=>{setQuery('');setActiveSport('ALL')}}>Clear filters</button></div>}
       </section>
-      <section className="updates-section section-pad" id="updates"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">From the organisers</div><h2>Latest updates</h2></div><span className="section-aside">Official notices from the event teams.</span></div><div className="updates-list">{updatesError?<div className="error-block">{updatesError}<p>Announcements will retry automatically when the connection is available.</p></div>:updates.length?updates.slice(0,5).map(u=><div className="update-row" key={u.id}><div className="update-main"><div className="update-meta">{u.event_name} <span>·</span> {new Date(u.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</div><h3>{u.title}</h3><p>{u.body}</p></div><span className={`priority-pill ${u.priority.toLowerCase()}`}>{u.priority.toLowerCase()}</span><Link to={`/events/${u.event_slug}`} aria-label="Open event"><ArrowUpRight/></Link></div>):<div className="no-updates">No announcements published yet. Check back for updates from the event teams.</div>}</div></section>
+      <section className="updates-section section-pad" id="updates"><div className="section-heading"><div><div className="eyebrow dark-eyebrow">From the organisers</div><h2>Latest updates</h2></div><Link className="text-link" to="/announcements">Browse all announcements <ArrowRight size={15}/></Link></div><div className="updates-list">{updatesError?<div className="error-block">{updatesError}<p>Announcements will retry automatically when the connection is available.</p></div>:updates.length?updates.slice(0,5).map(u=><div className="update-row" key={u.id}><div className="update-main"><div className="update-meta">{u.event_name} <span>·</span> {new Date(u.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</div><h3>{u.title}</h3><p>{u.body}</p></div><span className={`priority-pill ${u.priority.toLowerCase()}`}>{u.priority.toLowerCase()}</span><Link to={`/events/${u.event_slug}`} aria-label="Open event"><ArrowUpRight/></Link></div>):<div className="no-updates">No announcements published yet. Check back for updates from the event teams.</div>}</div></section>
     </main><PublicFooter/><PublicBottomNav/></div>
 }
+function PublicAnnouncementsPage() {
+  const [items,setItems]=useState<Announcement[]>([])
+  const [events,setEvents]=useState<Event[]>([])
+  const [query,setQuery]=useState('')
+  const [debouncedQuery,setDebouncedQuery]=useState('')
+  const [priority,setPriority]=useState('')
+  const [eventId,setEventId]=useState(()=>new URLSearchParams(window.location.search).get('event_id')||'')
+  const [loading,setLoading]=useState(true)
+  const [loadingMore,setLoadingMore]=useState(false)
+  const [hasMore,setHasMore]=useState(false)
+  const [error,setError]=useState('')
+  useEffect(()=>{let active=true;void get<Event[]>('/public/events').then(rows=>{if(active)setEvents(rows)}).catch(()=>{});return()=>{active=false}},[])
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedQuery(query.trim()),250);return()=>window.clearTimeout(timer)},[query])
+  useEffect(()=>{
+    let active=true
+    const params=new URLSearchParams({limit:'31',offset:'0'})
+    if(debouncedQuery)params.set('q',debouncedQuery)
+    if(priority)params.set('priority',priority)
+    if(eventId)params.set('event_id',eventId)
+    setLoading(true);setError('');setItems([])
+    void get<Announcement[]>(`/public/announcements?${params.toString()}`).then(rows=>{
+      if(active){setItems(rows.slice(0,30));setHasMore(rows.length>30)}
+    }).catch(err=>{if(active)setError((err as Error).message)}).finally(()=>{if(active)setLoading(false)})
+    return()=>{active=false}
+  },[debouncedQuery,priority,eventId])
+  async function loadMore(){
+    if(loadingMore||!hasMore)return
+    const params=new URLSearchParams({limit:'31',offset:String(items.length)})
+    if(debouncedQuery)params.set('q',debouncedQuery)
+    if(priority)params.set('priority',priority)
+    if(eventId)params.set('event_id',eventId)
+    setLoadingMore(true);setError('')
+    try{const rows=await get<Announcement[]>(`/public/announcements?${params.toString()}`);setItems(current=>[...current,...rows.slice(0,30)]);setHasMore(rows.length>30)}catch(err){setError((err as Error).message)}finally{setLoadingMore(false)}
+  }
+  return <div className="public-shell"><PublicHeader/><main className="announcement-archive">
+    <div className="archive-intro"><div className="eyebrow dark-eyebrow">Official notices · Paradox 2027</div><h1>Announcements</h1><p>Updates and notices published by the event teams.</p><Link className="back-link" to="/"><ArrowLeft size={15}/> Back to sports home</Link></div>
+    <section className="archive-panel" aria-label="Announcement archive">
+      <div className="archive-toolbar"><label className="search-box"><Search size={17}/><input type="search" aria-label="Search announcements" placeholder="Search announcements" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label>Priority<select value={priority} onChange={e=>setPriority(e.target.value)}><option value="">All priorities</option><option value="URGENT">Urgent</option><option value="IMPORTANT">Important</option><option value="NORMAL">Normal</option></select></label>
+        <label>Event<select value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">All events</option>{events.map(event=><option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
+      </div>
+      {loading?<div className="loading-block">Loading announcements <span className="loader"/></div>:error&&!items.length?<div className="error-block">{error}</div>:items.length?<div className="archive-list">{items.map(item=><article className="archive-announcement" key={item.id}><div className="archive-announcement-meta"><span>{item.event_name}</span><span>·</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'long',year:'numeric'})}</time><span className={`priority-pill ${item.priority.toLowerCase()}`}>{item.priority.toLowerCase()}</span></div><h2>{item.title}</h2><p>{item.body}</p>{item.event_slug&&<Link to={`/events/${item.event_slug}`}>View event <ArrowUpRight size={14}/></Link>}</article>)}</div>:<div className="inline-empty">No announcements match these filters. Try clearing a filter or changing your search.</div>}
+      {error&&items.length>0&&<div className="form-error">{error}</div>}
+      {hasMore&&<button type="button" className="button button-dark archive-more" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Loading…':'Load more announcements'} <ChevronDown size={15}/></button>}
+    </section>
+  </main><PublicFooter/><PublicBottomNav/></div>
+}
+
 function PublicMatchPage() {
   const {matchId=''}=useParams()
   const [match,setMatch]=useState<PublicFixture|null>(null)
@@ -272,15 +321,17 @@ function EventPoster({url,title}:{url:string;title:string}) {
 
 function PublicEventPage() {
   const {slug=''}=useParams()
-  const [event,setEvent]=useState<(Event & {matches:Match[];announcements:Announcement[];performances:Performance[]})|null>(null)
+  const [event,setEvent]=useState<(Event & {matches:Match[];announcements:Announcement[];performances:Performance[];matches_has_more?:boolean;announcements_has_more?:boolean;matches_count?:number;published_results_count?:number;standings?:ReturnType<typeof buildStandings>})|null>(null)
   const [loading,setLoading]=useState(true);const [error,setError]=useState('')
+  const [loadingMoreMatches,setLoadingMoreMatches]=useState(false)
+  const [moreMatchesError,setMoreMatchesError]=useState('')
   useEffect(()=>{
     let active = true
     setLoading(true); setError(''); setEvent(null)
     const refresh = async (initial = false) => {
       try {
-        const value = await get<Event&{matches:Match[];announcements:Announcement[];performances:Performance[]}>(`/public/events/${slug}`)
-        if (active) { setEvent(value); setError('') }
+        const value = await get<Event&{matches:Match[];announcements:Announcement[];performances:Performance[];matches_has_more?:boolean;announcements_has_more?:boolean;matches_count?:number;published_results_count?:number;standings?:ReturnType<typeof buildStandings>}>(`/public/events/${slug}`)
+        if (active) { setEvent(current=>current?{...value,matches:[...value.matches,...current.matches.slice(50)]}:value); setError('') }
       } catch (err) {
         if (active && initial) setError((err as Error).message)
       } finally {
@@ -296,6 +347,11 @@ function PublicEventPage() {
     window.addEventListener('sports:server-change',onDataChange)
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange',onVisible); window.removeEventListener('sports:data-change',onDataChange); window.removeEventListener('sports:server-change',onDataChange) }
   },[slug])
+  async function loadMoreEventMatches(){
+    if(!event||loadingMoreMatches||!event.matches_has_more)return
+    setLoadingMoreMatches(true);setMoreMatchesError('')
+    try{const rows=await get<Match[]>(`/public/events/${slug}/matches?limit=50&offset=${event.matches.length}`);setEvent(current=>current?{...current,matches:[...current.matches,...rows],matches_has_more:rows.length===50}:current)}catch(err){setMoreMatchesError((err as Error).message)}finally{setLoadingMoreMatches(false)}
+  }
   if(loading)return <div className="public-shell"><PublicHeader/><div className="loading-block page-loading">Loading event page <span className="loader"/></div><PublicFooter/><PublicBottomNav/></div>
   if(error||!event)return <div className="public-shell"><PublicHeader/><div className="not-found"><h1>Event not found.</h1><p>{error||'This event is not available.'}</p><Link className="button button-lime" to="/">Back to sports home</Link></div><PublicFooter/><PublicBottomNav/></div>
   const storedModules=event.page_config?.modules||['OVERVIEW','SCHEDULE','RESULTS','ANNOUNCEMENTS','RULES'];const modules=[...new Set(storedModules.map(m=>m==='DRAWS'||m==='PAIRINGS'?'SCHEDULE':m==='STANDINGS'?'POINTS_TABLE':m).filter(m=>m!=='DRAWS'&&m!=='PAIRINGS'&&m!=='STANDINGS'))]
@@ -303,14 +359,14 @@ function PublicEventPage() {
     ? event.page_config.rulebook_visible
     : Boolean(event.page_config?.rulebook_url) && storedModules.includes('RULES')
   const publishedMatches=event.matches.filter(m=>m.result_state==='PUBLISHED')
-  const tables=buildStandings(event.matches,{...event.scoring_config,house_groups:event.page_config?.house_groups},event.competition_mode)
+  const tables=event.standings||buildStandings(event.matches,{...event.scoring_config,house_groups:event.page_config?.house_groups},event.competition_mode)
   return <div className="public-shell"><PublicHeader/><main className="event-page"><section className={`event-hero ${event.banner_url&&safeExternalUrl(event.banner_url)?'has-event-poster':''}`}>
     <div className="event-hero-content">
       <div className="eyebrow"><Link to="/">All competitions</Link><ChevronRight size={12}/>{categoryLabel[event.category]}</div>
       <span className="event-hero-type">{event.sport_type} · Paradox 2027 · {event.competition_mode==='INTER_HOUSE'?'Inter-house':'Open competition'}</span>
       <h1>{event.name}</h1>
       <p>{event.tagline||event.description}</p>
-      <div className="event-hero-actions"><span>{event.matches.length} fixtures listed</span><span>{publishedMatches.length} published results</span></div>
+      <div className="event-hero-actions"><span>{event.matches_count??event.matches.length} fixtures in schedule</span><span>{event.published_results_count??publishedMatches.length} published results</span></div>
     </div>
     {event.banner_url&&safeExternalUrl(event.banner_url)&&<EventPoster url={event.banner_url} title={event.name}/>}
   </section>
@@ -320,7 +376,8 @@ function PublicEventPage() {
       {modules.includes('RESULTS')&&<section className="content-module" id="module-RESULTS"><div className="module-label">Results</div><h2>Results</h2><div className="result-list">{publishedMatches.length?publishedMatches.map(m=><div className="result-row" key={m.id}><span className="result-round">{m.round_name||m.category_name||'Match result'}</span><div className="result-teams"><b>{m.participant_a}</b><span>vs</span><b>{m.participant_b||'—'}</b></div><div className="result-score"><div className="result-scoreline"><b>{String(m.score?.side_a??'—')}</b><span>:</span><b>{String(m.score?.side_b??'—')}</b></div>{usefulResultSummary(m.result_summary,m.participant_a,m.participant_b)&&<small>{usefulResultSummary(m.result_summary,m.participant_a,m.participant_b)}</small>}</div><span className="result-winner"><Trophy size={13}/> {m.winner||'Completed'}</span></div>):<div className="inline-empty">Official results will appear here after verification and publication.</div>}</div></section>}
       {(modules.includes('POINTS_TABLE')||modules.includes('STANDINGS'))&&<section className="content-module" id={`module-${modules.includes('POINTS_TABLE')?'POINTS_TABLE':'STANDINGS'}`}><div className="module-label">Standings</div><h2>{modules.includes('STANDINGS')?'Tournament standings':'Points table'}</h2><PointsTable groups={tables} competitionMode={event.competition_mode}/></section>}
       {modules.includes('LEADERBOARD')&&<section className="content-module" id="module-LEADERBOARD"><div className="module-label">Performance rankings</div><h2>Performance leaderboard</h2><PerformanceLeaderboard rows={event.performances||[]}/></section>}
-      {modules.includes('ANNOUNCEMENTS')&&<section className="content-module" id="module-ANNOUNCEMENTS"><div className="module-label">Announcements</div><h2>Announcements</h2>{event.announcements.length?<div className="event-notices">{event.announcements.map(a=><article key={a.id}><div className="notice-meta">{new Date(a.created_at).toLocaleString('en-IN')} · {a.priority.toLowerCase()}</div><h3>{a.title}</h3><p>{a.body}</p></article>)}</div>:<div className="inline-empty">No event-specific announcements yet.</div>}</section>}
+      {event.matches_has_more&&<div className="event-list-more"><button type="button" className="button button-light" disabled={loadingMoreMatches} onClick={()=>void loadMoreEventMatches()}>{loadingMoreMatches?'Loading fixtures…':'Load more fixtures and results'} <ChevronDown size={15}/></button>{moreMatchesError&&<div className="form-error">{moreMatchesError}</div>}</div>}
+      {modules.includes('ANNOUNCEMENTS')&&<section className="content-module" id="module-ANNOUNCEMENTS"><div className="module-label">Announcements</div><div className="module-title-row"><h2>Announcements</h2><Link to={`/announcements?event_id=${event.id}`} className="text-link">View all <ArrowRight size={14}/></Link></div>{event.announcements.length?<div className="event-notices">{event.announcements.map(a=><article key={a.id}><div className="notice-meta">{new Date(a.created_at).toLocaleString('en-IN')} · {a.priority.toLowerCase()}</div><h3>{a.title}</h3><p>{a.body}</p></article>)}</div>:<div className="inline-empty">No event-specific announcements yet.</div>}</section>}
       {event.sections.filter(s=>s.visible).map((section,i)=><section className="content-module" id={`custom-section-${section.id}`} key={section.id}><div className="module-label">Additional information</div><h2>{section.title}</h2><SectionContent section={section}/></section>)}
       {modules.includes('RULES')&&<section className="content-module" id="module-RULES"><div className="module-label">Rules</div><h2>{rulebookVisible?String(event.page_config?.rulebook_title||'Rules and regulations'):'Rules and regulations'}</h2>{rulebookVisible&&Boolean(event.page_config?.rulebook_description)&&<p className="lead-copy">{String(event.page_config.rulebook_description)}</p>}{rulebookVisible&&typeof event.page_config?.rulebook_url==='string'&&safeExternalUrl(event.page_config.rulebook_url)?<a className="custom-section-link" href={safeExternalUrl(String(event.page_config.rulebook_url))} target="_blank" rel="noreferrer">Open official rulebook <ArrowUpRight size={15}/></a>:<div className="inline-empty">The official rulebook will be published by the event team.</div>}</section>}
       {pageContentKinds.map(kind=>{
@@ -443,9 +500,9 @@ function AdminDashboard() {
   if(error||!user||!overview)return null
   function logout(){setToken(null);navigate('/')}
   return <div className="admin-shell"><aside className={`admin-sidebar ${mobileNav?'sidebar-open':''}`}><div className="admin-brand"><Link to="/" className="brand"><img className="brand-logo" src="/icons/paradox-logo.png" alt="" /><span>PARADOX <b>SPORTS</b></span></Link><span className="admin-tag">Management</span></div><div className="sidebar-user"><div className="avatar">{user.name.split(' ').map(s=>s[0]).slice(0,2).join('')}</div><div><b>{user.name}</b><span>{(user.department_role||user.assignments[0]?.event_role||'Team member').replaceAll('_',' ').toLowerCase()}</span></div><span className="online-indicator"/></div><div className="side-group-label">Workspace</div><nav className="admin-nav">{nav.map(n=><button type="button" key={n.id} onClick={()=>{setTab(n.id);setMobileNav(false)}} className={tab===n.id?'active':''}><n.icon size={17}/>{n.label}{n.needsEvent&&<span className="nav-dot"/>}</button>)}</nav><div className="sidebar-bottom"><div className="sidebar-season"><span>Season</span><b>Paradox '27</b><small>Sports Department</small></div><button type="button" onClick={logout} className="logout-button"><LogOut size={16}/> Sign out</button><Link to="/" className="public-view-link"><ArrowUpRight size={14}/> View public portal</Link></div></aside>{mobileNav&&<button type="button" className="admin-nav-backdrop" aria-label="Close navigation" onClick={()=>setMobileNav(false)}/>}<div className="admin-main"><header className="admin-topbar"><button type="button" className="mobile-menu admin-mobile-menu" aria-label={mobileNav?'Close navigation':'Open navigation'} aria-expanded={mobileNav} onClick={()=>setMobileNav(!mobileNav)}>{mobileNav?<X size={19}/>:<Menu size={19}/>}</button><div className="breadcrumb">Sports Department <ChevronRight size={13}/> <b>{nav.find(n=>n.id===tab)?.label}</b></div><div className="topbar-right"><Link className="admin-public-link" to="/"><ArrowUpRight size={14}/> Public portal</Link><span className="admin-status"><span className="live-dot"/> System status: operational</span><div className="topbar-avatar">{user.name[0]}</div></div></header><div className="admin-content">
-    {tab==='command'&&<CommandCentre/>}
     {tab==='overview'&&<AdminOverview overview={overview} user={user} isRoot={!!isRoot} onCreated={e=>{setOverview({...overview,events:[...overview.events,e],event_count:overview.event_count+1});setEventId(e.id);setTab('page')}} onOpenEvent={id=>{setEventId(id);setTab('fixtures')}}/>}
     {tab!=='overview'&&<div className="admin-page-heading"><div><div className="eyebrow dark-eyebrow">Sports Department · Paradox 2027</div><h1>{nav.find(n=>n.id===tab)?.label}</h1><p>Manage tournament information and keep the public portal up to date.</p></div>{nav.some(n=>n.id===tab&&n.needsEvent)&&<select className="event-select" value={eventId??''} onChange={e=>setEventId(Number(e.target.value))}>{overview.events.map(ev=><option key={ev.id} value={ev.id}>{ev.name}</option>)}</select>}</div>}
+    {tab==='command'&&<CommandCentre/>}
     {tab==='content'&&selected&&<EventContentManager event={selected} canEdit={eventPermissions.edit_content} canManage={eventPermissions.manage_sections} onUpdated={e=>setOverview({...overview,events:overview.events.map(x=>x.id===e.id?e:x)})}/>}
     {tab==='page'&&selected&&<EventPageManager event={selected} permissions={eventPermissions} onUpdated={e=>setOverview({...overview,events:overview.events.map(x=>x.id===e.id?e:x)})}/>}
     {tab==='fixtures'&&selected&&<FixturesManager event={selected} permissions={eventPermissions}/>}
@@ -502,6 +559,13 @@ function SectionContent({section}:{section:Section}) {
 function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fixtures:boolean;submit_results:boolean;approve_results:boolean;publish:boolean}}) {
   const blankForm = () => ({title:'',round_name:'',group_name:'',category_name:'',participant_a:'',participant_b:'',participant_a_house:'',participant_b_house:'',venue:'',scheduled_at:'',status:'UPCOMING'})
   const [matches,setMatches]=useState<Match[]>([])
+  const loadedMoreMatches=useRef(false)
+  const [fixtureQuery,setFixtureQuery]=useState('')
+  const [debouncedFixtureQuery,setDebouncedFixtureQuery]=useState('')
+  const [matchStatusFilter,setMatchStatusFilter]=useState('')
+  const [resultFilter,setResultFilter]=useState('')
+  const [hasMoreMatches,setHasMoreMatches]=useState(false)
+  const [loadingMoreMatches,setLoadingMoreMatches]=useState(false)
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
   const [showForm,setShowForm]=useState(false)
@@ -521,8 +585,11 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
   const [draftRestoreAttempted,setDraftRestoreAttempted]=useState(false)
   const eventGroups=(event.page_config?.house_groups as {name:string;houses:string[]}[]|undefined)||[]
   const houseToGroup=new Map(eventGroups.flatMap(g=>g.houses.map(h=>[h,g.name] as [string,string])))
-  const refresh=()=>get<Match[]>(`/admin/events/${event.id}/matches?limit=250`).then(setMatches).catch(e=>setError(e.message)).finally(()=>setLoading(false))
-  useEffect(()=>{let active=true;setLoading(true);const load=()=>{if(document.visibilityState==='visible')void get<Match[]>(`/admin/events/${event.id}/matches?limit=250`).then(rows=>{if(active)setMatches(rows)}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})};load();const timer=window.setInterval(load,12000);const visible=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',visible);window.addEventListener('sports:server-change',load);return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('sports:server-change',load)}},[event.id])
+  const matchListUrl=(offset:number)=>{const params=new URLSearchParams({limit:'51',offset:String(offset)});if(debouncedFixtureQuery)params.set('q',debouncedFixtureQuery);if(matchStatusFilter)params.set('status',matchStatusFilter);if(resultFilter)params.set('result_state',resultFilter);return `/admin/events/${event.id}/matches?${params.toString()}`}
+  const refresh=()=>{loadedMoreMatches.current=false;return get<Match[]>(matchListUrl(0)).then(rows=>{setMatches(rows.slice(0,50));setHasMoreMatches(rows.length>50)}).catch(e=>setError(e.message)).finally(()=>setLoading(false))}
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedFixtureQuery(fixtureQuery.trim()),250);return()=>window.clearTimeout(timer)},[fixtureQuery])
+  useEffect(()=>{let active=true;loadedMoreMatches.current=false;setLoading(true);setMatches([]);setHasMoreMatches(false);const load=()=>{if(document.visibilityState!=='visible'||loadedMoreMatches.current)return;void get<Match[]>(matchListUrl(0)).then(rows=>{if(active){setMatches(rows.slice(0,50));setHasMoreMatches(rows.length>50);setError('')}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})};load();const timer=window.setInterval(load,12000);const visible=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',visible);window.addEventListener('sports:server-change',load);return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('sports:server-change',load)}},[event.id,debouncedFixtureQuery,matchStatusFilter,resultFilter])
+  async function loadMoreMatches(){if(loadingMoreMatches||!hasMoreMatches)return;setLoadingMoreMatches(true);try{const rows=await get<Match[]>(matchListUrl(matches.length));loadedMoreMatches.current=true;setMatches(current=>[...current,...rows.slice(0,50)]);setHasMoreMatches(rows.length>50)}catch(e){setError((e as Error).message)}finally{setLoadingMoreMatches(false)}}
   useEffect(()=>{if(draftRestoreAttempted||!matches.length)return;try{const raw=sessionStorage.getItem(`sports-result-draft-${event.id}`);if(raw){const draft=JSON.parse(raw);const match=matches.find(item=>item.id===draft.match_id);if(match&&draft.form){setResultFor(match);setResultForm(draft.form)}}}catch{/* Ignore a damaged local draft and keep the live server data. */}finally{setDraftRestoreAttempted(true)}},[matches,event.id,draftRestoreAttempted])
   useEffect(()=>{if(!draftRestoreAttempted)return;const key=`sports-result-draft-${event.id}`;if(resultFor){sessionStorage.setItem(key,JSON.stringify({match_id:resultFor.id,form:resultForm,saved_at:new Date().toISOString()}))}else{sessionStorage.removeItem(key)}},[resultFor,resultForm,event.id,draftRestoreAttempted])
 
@@ -565,7 +632,8 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
 
   return <div className="manager-card">
     <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Fixtures · {event.name}</span><h2>Schedule and results</h2></div>{permissions.manage_fixtures&&<button type="button" className="button button-dark" onClick={startCreate}><Plus size={15}/> Add fixture</button>}</div>
-    <div className="fixture-summary"><span>{matches.length} fixtures</span><span>{matches.filter(m=>m.result_state==='SUBMITTED').length} results need review</span><span>{matches.filter(m=>m.result_state==='PUBLISHED').length} published</span></div>
+    <div className="fixture-summary"><span>{matches.length} shown{hasMoreMatches?' · more available':''}</span><span>{matches.filter(m=>m.result_state==='SUBMITTED').length} results need review in this view</span><span>{matches.filter(m=>m.result_state==='PUBLISHED').length} published in this view</span></div>
+    <div className="admin-list-toolbar"><label className="search-box"><Search size={16}/><input type="search" value={fixtureQuery} onChange={e=>setFixtureQuery(e.target.value)} placeholder="Search fixtures, teams or venues" aria-label="Search fixtures"/></label><label>Status<select value={matchStatusFilter} onChange={e=>setMatchStatusFilter(e.target.value)}><option value="">All statuses</option><option value="UPCOMING">Upcoming</option><option value="LIVE">Live</option><option value="COMPLETED">Completed</option><option value="POSTPONED">Postponed</option><option value="CANCELLED">Cancelled</option></select></label><label>Result<select value={resultFilter} onChange={e=>setResultFilter(e.target.value)}><option value="">All result states</option><option value="NONE">No result</option><option value="SUBMITTED">Needs review</option><option value="APPROVED">Approved</option><option value="PUBLISHED">Published</option><option value="REJECTED">Rejected</option></select></label></div>
     {permissions.manage_fixtures&&<div className="button-row"><button type="button" className="button button-light" onClick={()=>{setShowGenerator(v=>!v);setShowForm(false)}}><Table2 size={15}/> Generate tournament fixtures</button></div>}
     {showGenerator&&permissions.manage_fixtures&&<form className="inline-form" onSubmit={generateFixtures}>
       <h3>Generate tournament fixtures</h3>
@@ -614,7 +682,7 @@ function FixturesManager({event,permissions}:{event:Event;permissions:{manage_fi
           {m.result_state==='SUBMITTED'?permissions.approve_results?<><button type="button" className="mini-action" disabled={busy} onClick={()=>resultAction(m.id,'approve')}>Approve</button><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>resultAction(m.id,'reject')}>Reject</button></>:<small>Awaiting authorised review</small>:m.result_state==='APPROVED'?permissions.publish?<button type="button" className="mini-action" disabled={busy} onClick={()=>resultAction(m.id,'publish')}>Publish</button>:<small>Awaiting publication</small>:permissions.submit_results?<button type="button" className="mini-action subtle" onClick={()=>{setResultFor(m);setResultForm({score_a:String(m.score?.side_a??''),score_b:String(m.score?.side_b??''),result_summary:m.result_summary||'',winner:m.winner||''})}}>Enter result</button>:null}
         </div>
       </div>
-    })}{!matches.length&&<div className="inline-empty">No fixtures added yet. Create the first fixture for this event.</div>}</div>}
+    })}{!matches.length&&<div className="inline-empty">{fixtureQuery||matchStatusFilter||resultFilter?'No fixtures match these filters. Clear a filter or try another search.':'No fixtures added yet. Create the first fixture for this event.'}</div>}</div>}{hasMoreMatches&&<button type="button" className="button button-light list-more-button" disabled={loadingMoreMatches} onClick={()=>void loadMoreMatches()}>{loadingMoreMatches?'Loading fixtures…':'Load 50 more fixtures'} <ChevronDown size={15}/></button>}
     {event.category==='ATHLETICS'&&<AthleticsResultsManager event={event} permissions={permissions}/>}
     {resultFor&&<div className="modal-backdrop" onClick={()=>setResultFor(null)}><form className="modal-card" onSubmit={submitResult} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" aria-label="Close result dialog" onClick={()=>setResultFor(null)}><X size={18}/></button><span className="eyebrow dark-eyebrow">Result entry</span><h2>Submit result</h2><p>{resultFor.participant_a} vs {resultFor.participant_b}</p><div className="form-grid result-score-grid"><label>{resultFor.participant_a} score<input required value={resultForm.score_a} onChange={e=>setResultForm({...resultForm,score_a:e.target.value})} placeholder="Enter score"/></label><label>{resultFor.participant_b} score<input required value={resultForm.score_b} onChange={e=>setResultForm({...resultForm,score_b:e.target.value})} placeholder="Enter score"/></label></div><label>Result summary (optional)<input value={resultForm.result_summary} onChange={e=>setResultForm({...resultForm,result_summary:e.target.value})} placeholder="Auto-generated if left blank"/></label><label>Winner / result<select value={resultForm.winner} onChange={e=>setResultForm({...resultForm,winner:e.target.value})}><option value="">Draw / No winner</option><option value={resultFor.participant_a}>{event.competition_mode==='INTER_HOUSE'&&showHouseAffiliation(resultFor.participant_a,resultFor.participant_a_house)?`${resultFor.participant_a} · ${resultFor.participant_a_house}`:resultFor.participant_a}</option><option value={resultFor.participant_b}>{event.competition_mode==='INTER_HOUSE'&&showHouseAffiliation(resultFor.participant_b,resultFor.participant_b_house)?`${resultFor.participant_b} · ${resultFor.participant_b_house}`:resultFor.participant_b}</option>{resultForm.winner&&!([resultFor.participant_a,resultFor.participant_b].includes(resultForm.winner))&&<option value={resultForm.winner}>{resultForm.winner} · existing value</option>}</select></label><div className="callout-note">Submitting sends this result for verification. It will not appear publicly until approved and published.</div><button type="submit" className="button button-dark full-button" disabled={busy}>Submit for verification <ArrowRight size={15}/></button></form></div>}
     {error&&<div className="form-error"><CircleAlert size={15}/>{error}</div>}
@@ -632,11 +700,22 @@ function AthleticsResultsManager({event,permissions}:{event:Event;permissions:{s
 
 function AnnouncementsManager({event,permissions}:{event:Event;permissions:{manage_announcements:boolean;publish:boolean}}) {
   const [items,setItems]=useState<Announcement[]>([])
+  const loadedMoreAnnouncements=useRef(false)
+  const [query,setQuery]=useState('')
+  const [debouncedQuery,setDebouncedQuery]=useState('')
+  const [statusFilter,setStatusFilter]=useState('')
+  const [priorityFilter,setPriorityFilter]=useState('')
+  const [hasMore,setHasMore]=useState(false)
+  const [loading,setLoading]=useState(true)
+  const [loadingMore,setLoadingMore]=useState(false)
   const [form,setForm]=useState({title:'',body:'',priority:'NORMAL'})
   const [editingId,setEditingId]=useState<number|null>(null)
   const [error,setError]=useState('');const [message,setMessage]=useState('');const [busy,setBusy]=useState(false)
-  const refresh=()=>get<Announcement[]>(`/admin/events/${event.id}/announcements`).then(setItems).catch(e=>setError(e.message))
-  useEffect(()=>{let active=true;const load=()=>{if(document.visibilityState==='visible')void get<Announcement[]>(`/admin/events/${event.id}/announcements`).then(rows=>{if(active)setItems(rows)}).catch(e=>{if(active)setError(e.message)})};load();const timer=window.setInterval(load,20000);const visible=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',visible);window.addEventListener('sports:server-change',load);return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('sports:server-change',load)}},[event.id])
+  const announcementUrl=(offset:number)=>{const params=new URLSearchParams({limit:'26',offset:String(offset)});if(debouncedQuery)params.set('q',debouncedQuery);if(statusFilter)params.set('status',statusFilter);if(priorityFilter)params.set('priority',priorityFilter);return `/admin/events/${event.id}/announcements?${params.toString()}`}
+  const refresh=()=>{loadedMoreAnnouncements.current=false;return get<Announcement[]>(announcementUrl(0)).then(rows=>{setItems(rows.slice(0,25));setHasMore(rows.length>25)}).catch(e=>setError(e.message))}
+  useEffect(()=>{const timer=window.setTimeout(()=>setDebouncedQuery(query.trim()),250);return()=>window.clearTimeout(timer)},[query])
+  useEffect(()=>{let active=true;loadedMoreAnnouncements.current=false;setLoading(true);setItems([]);setHasMore(false);const load=()=>{if(document.visibilityState!=='visible'||loadedMoreAnnouncements.current)return;void get<Announcement[]>(announcementUrl(0)).then(rows=>{if(active){setItems(rows.slice(0,25));setHasMore(rows.length>25);setError('')}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})};load();const timer=window.setInterval(load,20000);const visible=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',visible);window.addEventListener('sports:server-change',load);return()=>{active=false;window.clearInterval(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('sports:server-change',load)}},[event.id,debouncedQuery,statusFilter,priorityFilter])
+  async function loadMore(){if(loadingMore||!hasMore)return;setLoadingMore(true);try{const rows=await get<Announcement[]>(announcementUrl(items.length));loadedMoreAnnouncements.current=true;setItems(current=>[...current,...rows.slice(0,25)]);setHasMore(rows.length>25)}catch(e){setError((e as Error).message)}finally{setLoadingMore(false)}}
   function resetForm(){setForm({title:'',body:'',priority:'NORMAL'});setEditingId(null)}
   function startEdit(item:Announcement){setEditingId(item.id);setForm({title:item.title,body:item.body,priority:item.priority});setError('');setMessage('')}
   async function save(e:FormEvent){
@@ -671,8 +750,9 @@ function AnnouncementsManager({event,permissions}:{event:Event;permissions:{mana
       {message&&<div className="success-message">{message}</div>}{error&&<div className="form-error">{error}</div>}
     </section>
     <section className="manager-card">
-      <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Announcement history</span><h2>Announcements</h2></div><span className="small-count">{items.length} posts</span></div>
-      <div className="announcement-admin-list">{items.map(item=><article key={item.id}>
+      <div className="manager-card-heading"><div><span className="eyebrow dark-eyebrow">Announcement history</span><h2>Announcements</h2></div><span className="small-count">{items.length} shown{hasMore?' · more available':''}</span></div>
+      <div className="admin-list-toolbar announcement-toolbar"><label className="search-box"><Search size={16}/><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search announcements" aria-label="Search announcements"/></label><label>Status<select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="">All statuses</option><option value="published">Published</option><option value="draft">Drafts</option></select></label><label>Priority<select value={priorityFilter} onChange={e=>setPriorityFilter(e.target.value)}><option value="">All priorities</option><option value="URGENT">Urgent</option><option value="IMPORTANT">Important</option><option value="NORMAL">Normal</option></select></label></div>
+      <div className="announcement-admin-list">{loading?<div className="loading-block">Loading announcements <span className="loader"/></div>:items.map(item=><article key={item.id}>
         <div className="announcement-meta"><span className={`priority-pill ${item.priority.toLowerCase()}`}>{item.priority.toLowerCase()}</span><span>{new Date(item.created_at).toLocaleString('en-IN')}</span><span className={`published-tag ${item.published?'is-published':'is-draft'}`}>{item.published?'Published':'Draft'}</span></div>
         <h3>{item.title}</h3><p>{item.body}</p>
         {item.updated_at&&item.updated_at!==item.created_at&&<small className="announcement-edited">Edited {new Date(item.updated_at).toLocaleString('en-IN')}</small>}
@@ -680,7 +760,8 @@ function AnnouncementsManager({event,permissions}:{event:Event;permissions:{mana
           {permissions.publish&&<button type="button" className="mini-action" disabled={busy} onClick={()=>void changeVisibility(item)}>{item.published?'Withdraw':'Publish update'} <ArrowUpRight size={13}/></button>}
           {permissions.manage_announcements&&!item.published&&<><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>startEdit(item)}>Edit</button><button type="button" className="mini-action subtle" disabled={busy} onClick={()=>void removeDraft(item)}>Delete draft</button></>}
         </div>
-      </article>)}{!items.length&&<div className="inline-empty">No announcements for this event yet.</div>}</div>
+      </article>)}{!loading&&!items.length&&<div className="inline-empty">{query||statusFilter||priorityFilter?'No announcements match these filters.':'No announcements for this event yet.'}</div>}</div>
+      {hasMore&&<button type="button" className="button button-light list-more-button" disabled={loadingMore} onClick={()=>void loadMore()}>{loadingMore?'Loading announcements…':'Load 25 more announcements'} <ChevronDown size={15}/></button>}
     </section>
   </div>
 }
