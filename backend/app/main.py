@@ -7,8 +7,8 @@ from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, Qu
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select, desc, text, or_, func
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import select, desc, text, or_, func, union_all, literal, cast, null, String
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, TimeoutError as SQLAlchemyPoolTimeout
 from sqlalchemy.orm import Session, selectinload
 
@@ -70,6 +70,7 @@ async def handle_database_pool_timeout(request: Request, exc: SQLAlchemyPoolTime
 
 bearer = HTTPBearer(auto_error=False)
 DEPARTMENT_ROLES = {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR", "COORDINATOR", "VOLUNTEER"}
+DEPARTMENT_PUBLISHER_ROLES = {"CORE", "DEPUTY_CORE", "SUPER_COORDINATOR", "COORDINATOR"}
 EVENT_ROLES = {"EVENT_HEAD", "EVENT_DEPUTY_HEAD", "EVENT_VOLUNTEER"}
 ALLOWED_EVENT_PERMISSIONS = {"view", "edit_content", "manage_fixtures", "submit_results", "approve_results", "publish", "manage_announcements", "manage_sections", "manage_event_team"}
 CATEGORIES = {"PHYSICAL_SPORT", "ATHLETICS", "CHESS"}
@@ -235,6 +236,32 @@ class AnnouncementPatch(BaseModel):
             raise ValueError("Announcement message cannot be blank")
         return cleaned
 
+class PublicContactIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    title: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=180)
+    phone: str = Field(default="", max_length=60)
+    sort_order: int = Field(default=0, ge=0, le=500)
+    is_active: bool = True
+
+    @field_validator("name", "title", "email", "phone")
+    @classmethod
+    def trim_contact_text(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("email")
+    @classmethod
+    def validate_contact_email(cls, value: str) -> str:
+        if value and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Enter a valid email address")
+        return value.lower()
+
+    @model_validator(mode="after")
+    def require_contact_method(self):
+        if not self.email and not self.phone:
+            raise ValueError("Add an email address or phone number")
+        return self
+
 def serialize_page_content(item: models.EventPageContent):
     return {"id": item.id, "event_id": item.event_id, "kind": item.kind, "title": item.title, "description": item.description, "url": item.url, "metadata": _json(item.metadata_json, {}), "sort_order": item.sort_order, "visible": item.visible, "updated_at": item.updated_at.isoformat() if item.updated_at else None}
 
@@ -285,7 +312,18 @@ def serialize_performance(p: models.PerformanceResult, public: bool = False):
 def serialize_announcement(a: models.Announcement):
     return {"id": a.id, "event_id": a.event_id, "title": a.title, "body": a.body, "priority": a.priority,
             "published": a.published, "created_at": a.created_at.isoformat() if a.created_at else None,
-            "updated_at": a.updated_at.isoformat() if a.updated_at else None}
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None, "scope": "EVENT"}
+
+def serialize_general_announcement(a: models.GeneralAnnouncement):
+    return {"id": a.id, "event_id": None, "title": a.title, "body": a.body, "priority": a.priority,
+            "published": a.published, "created_at": a.created_at.isoformat() if a.created_at else None,
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None, "event_name": "Sports Department",
+            "event_slug": "", "scope": "GENERAL"}
+
+def serialize_contact(contact: models.PublicContact):
+    return {"id": contact.id, "event_id": contact.event_id, "name": contact.name, "title": contact.title,
+            "email": contact.email, "phone": contact.phone, "sort_order": contact.sort_order,
+            "is_active": contact.is_active, "updated_at": contact.updated_at.isoformat() if contact.updated_at else None}
 
 def log_action(db: Session, actor: models.User | None, action: str, entity_type: str, entity_id: int | None, event_id: int | None = None, detail: dict | None = None):
     db.add(models.AuditLog(actor_id=actor.id if actor else None, event_id=event_id, action=action, entity_type=entity_type,
@@ -323,6 +361,10 @@ def require_event_permission(user: models.User, event_id: int, permission: str, 
 
 def require_root(user: models.User):
     if not is_root(user): raise HTTPException(status_code=403, detail="Only Core or Deputy Core can perform this action")
+
+def require_department_publisher(user: models.User):
+    if user.department_role not in DEPARTMENT_PUBLISHER_ROLES:
+        raise HTTPException(status_code=403, detail="Only Sports Core, Sports Deputy Core, Super Coordinators, and Coordinators can manage department-wide announcements or contacts")
 
 def slugify(value: str) -> str:
     return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", value.lower())).strip("-")
@@ -389,22 +431,12 @@ def public_home(db: Session = Depends(get_db)):
         .order_by(models.Match.scheduled_at.asc().nulls_last(), models.Match.id.desc())
         .limit(101)
     ).all()
-    announcements = db.scalars(
-        select(models.Announcement)
-        .join(models.Event)
-        .options(selectinload(models.Announcement.event))
-        .where(models.Announcement.published.is_(True), models.Event.published.is_(True))
-        .order_by(desc(models.Announcement.created_at), desc(models.Announcement.id))
-        .limit(31)
-    ).all()
+    announcements = public_announcements(limit=31, offset=0, q="", priority="", event_id=None, scope="ALL", db=db)
     return {
         "events": [serialize_event(event) for event in events],
         "fixtures": [serialize_public_fixture(match) for match in fixtures[:100]],
         "fixture_has_more": len(fixtures) > 100,
-        "announcements": [
-            {**serialize_announcement(item), "event_name": item.event.name, "event_slug": item.event.slug}
-            for item in announcements[:30]
-        ],
+        "announcements": announcements[:30],
         "announcement_has_more": len(announcements) > 30,
     }
 
@@ -442,6 +474,10 @@ def public_event(slug: str, db: Session = Depends(get_db)):
     ).all()
     data["announcements"] = [serialize_announcement(a) for a in announcements[:30]]
     data["announcements_has_more"] = len(announcements) > 30
+    data["contacts"] = [serialize_contact(contact) for contact in db.scalars(
+        select(models.PublicContact).where(models.PublicContact.event_id == event.id, models.PublicContact.is_active.is_(True))
+        .order_by(models.PublicContact.sort_order, models.PublicContact.name)
+    ).all()]
 
     # Standings are calculated from all published results but returned as a
     # compact aggregate, so event pages do not need to download every fixture.
@@ -516,6 +552,15 @@ def public_event(slug: str, db: Session = Depends(get_db)):
     return data
 
 
+@app.get("/api/public/contacts")
+def public_contacts(db: Session = Depends(get_db)):
+    contacts = db.scalars(
+        select(models.PublicContact).where(models.PublicContact.event_id.is_(None), models.PublicContact.is_active.is_(True))
+        .order_by(models.PublicContact.sort_order, models.PublicContact.name)
+    ).all()
+    return {"department_email": "sports@iitmparadox.org", "contacts": [serialize_contact(contact) for contact in contacts]}
+
+
 @app.get("/api/public/events/{slug}/matches")
 def public_event_matches(
     slug: str,
@@ -572,21 +617,37 @@ def public_announcements(
     q: str = Query(default="", max_length=100),
     priority: str = Query(default="", max_length=20),
     event_id: int | None = Query(default=None, ge=1),
+    scope: Literal["ALL", "EVENT", "GENERAL"] = Query(default="ALL"),
     db: Session = Depends(get_db),
 ):
-    query = select(models.Announcement).join(models.Event).options(selectinload(models.Announcement.event)).where(
-        models.Announcement.published.is_(True), models.Event.published.is_(True)
-    )
+    event_feed = select(
+        models.Announcement.id.label("id"), models.Announcement.event_id.label("event_id"),
+        models.Announcement.title.label("title"), models.Announcement.body.label("body"),
+        models.Announcement.priority.label("priority"), models.Announcement.published.label("published"),
+        models.Announcement.created_at.label("created_at"), models.Announcement.updated_at.label("updated_at"),
+        models.Event.name.label("event_name"), models.Event.slug.label("event_slug"), literal("EVENT").label("scope"),
+    ).join(models.Event).where(models.Announcement.published.is_(True), models.Event.published.is_(True))
+    general_feed = select(
+        models.GeneralAnnouncement.id.label("id"), cast(null(), Integer).label("event_id"),
+        models.GeneralAnnouncement.title.label("title"), models.GeneralAnnouncement.body.label("body"),
+        models.GeneralAnnouncement.priority.label("priority"), models.GeneralAnnouncement.published.label("published"),
+        models.GeneralAnnouncement.created_at.label("created_at"), models.GeneralAnnouncement.updated_at.label("updated_at"),
+        literal("Sports Department").label("event_name"), cast(null(), String(100)).label("event_slug"), literal("GENERAL").label("scope"),
+    ).where(models.GeneralAnnouncement.published.is_(True))
+    combined = union_all(event_feed, general_feed).subquery("published_announcements")
+    query = select(combined)
+    if scope != "ALL":
+        query = query.where(combined.c.scope == scope)
     search = q.strip()
     if search:
         pattern = f"%{search}%"
-        query = query.where(or_(models.Announcement.title.ilike(pattern), models.Announcement.body.ilike(pattern), models.Event.name.ilike(pattern)))
+        query = query.where(or_(combined.c.title.ilike(pattern), combined.c.body.ilike(pattern), combined.c.event_name.ilike(pattern)))
     if priority.strip():
-        query = query.where(models.Announcement.priority == priority.strip().upper())
+        query = query.where(combined.c.priority == priority.strip().upper())
     if event_id is not None:
-        query = query.where(models.Announcement.event_id == event_id)
-    rows = db.scalars(query.order_by(desc(models.Announcement.created_at), desc(models.Announcement.id)).limit(limit).offset(offset)).all()
-    return [{**serialize_announcement(a), "event_name": a.event.name, "event_slug": a.event.slug} for a in rows]
+        query = query.where(combined.c.event_id == event_id)
+    rows = db.execute(query.order_by(desc(combined.c.created_at), desc(combined.c.id), combined.c.scope).limit(limit).offset(offset)).mappings().all()
+    return [dict(row) for row in rows]
 
 # ----- Durable server-sent event feed -----
 @app.get("/api/public/stream")
@@ -1382,6 +1443,148 @@ def delete_announcement(announcement_id: int, user: models.User = Depends(curren
         raise HTTPException(409, "Withdraw this announcement before deleting it")
     log_action(db, user, "ANNOUNCEMENT_DELETED", "ANNOUNCEMENT", announcement.id, announcement.event_id)
     db.delete(announcement); db.commit()
+
+@app.get("/api/admin/general-announcements")
+def admin_general_announcements(
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    q: str = Query(default="", max_length=100),
+    status_filter: str = Query(default="", alias="status", max_length=20),
+    priority: str = Query(default="", max_length=20),
+    user: models.User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    require_department_publisher(user)
+    query = select(models.GeneralAnnouncement)
+    search = q.strip()
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(or_(models.GeneralAnnouncement.title.ilike(pattern), models.GeneralAnnouncement.body.ilike(pattern)))
+    if status_filter.strip().lower() == "published":
+        query = query.where(models.GeneralAnnouncement.published.is_(True))
+    elif status_filter.strip().lower() == "draft":
+        query = query.where(models.GeneralAnnouncement.published.is_(False))
+    if priority.strip():
+        query = query.where(models.GeneralAnnouncement.priority == priority.strip().upper())
+    rows = db.scalars(query.order_by(desc(models.GeneralAnnouncement.created_at), desc(models.GeneralAnnouncement.id)).limit(limit).offset(offset)).all()
+    return [serialize_general_announcement(item) for item in rows]
+
+@app.post("/api/admin/general-announcements")
+def create_general_announcement(payload: AnnouncementIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    item = models.GeneralAnnouncement(created_by=user.id, **payload.model_dump(), published=False)
+    db.add(item); db.flush(); log_action(db, user, "GENERAL_ANNOUNCEMENT_CREATED", "GENERAL_ANNOUNCEMENT", item.id)
+    db.commit(); db.refresh(item)
+    return serialize_general_announcement(item)
+
+@app.patch("/api/admin/general-announcements/{announcement_id}")
+def update_general_announcement(announcement_id: int, payload: AnnouncementPatch, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    item = db.get(models.GeneralAnnouncement, announcement_id)
+    if not item: raise HTTPException(404, "General announcement not found")
+    if item.published: raise HTTPException(409, "Withdraw this announcement before editing it")
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes: raise HTTPException(422, "Provide at least one announcement field to update")
+    for field, value in changes.items():
+        if value is not None: setattr(item, field, value)
+    log_action(db, user, "GENERAL_ANNOUNCEMENT_UPDATED", "GENERAL_ANNOUNCEMENT", item.id, detail={"fields": sorted(changes)})
+    db.commit(); db.refresh(item)
+    return serialize_general_announcement(item)
+
+@app.patch("/api/admin/general-announcements/{announcement_id}/publish")
+def publish_general_announcement(announcement_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    item = db.get(models.GeneralAnnouncement, announcement_id)
+    if not item: raise HTTPException(404, "General announcement not found")
+    item.published = True
+    log_action(db, user, "GENERAL_ANNOUNCEMENT_PUBLISHED", "GENERAL_ANNOUNCEMENT", item.id)
+    db.commit(); db.refresh(item)
+    return serialize_general_announcement(item)
+
+@app.patch("/api/admin/general-announcements/{announcement_id}/unpublish")
+def unpublish_general_announcement(announcement_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    item = db.get(models.GeneralAnnouncement, announcement_id)
+    if not item: raise HTTPException(404, "General announcement not found")
+    if not item.published: return serialize_general_announcement(item)
+    item.published = False
+    log_action(db, user, "GENERAL_ANNOUNCEMENT_WITHDRAWN", "GENERAL_ANNOUNCEMENT", item.id)
+    db.commit(); db.refresh(item)
+    return serialize_general_announcement(item)
+
+@app.delete("/api/admin/general-announcements/{announcement_id}", status_code=204)
+def delete_general_announcement(announcement_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    item = db.get(models.GeneralAnnouncement, announcement_id)
+    if not item: raise HTTPException(404, "General announcement not found")
+    if item.published: raise HTTPException(409, "Withdraw this announcement before deleting it")
+    log_action(db, user, "GENERAL_ANNOUNCEMENT_DELETED", "GENERAL_ANNOUNCEMENT", item.id)
+    db.delete(item); db.commit()
+
+@app.get("/api/admin/contacts")
+def admin_public_contacts(user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    contacts = db.scalars(select(models.PublicContact).where(models.PublicContact.event_id.is_(None)).order_by(models.PublicContact.sort_order, models.PublicContact.name)).all()
+    return [serialize_contact(contact) for contact in contacts]
+
+@app.post("/api/admin/contacts")
+def create_public_contact(payload: PublicContactIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    contact = models.PublicContact(event_id=None, created_by=user.id, **payload.model_dump())
+    db.add(contact); db.flush(); log_action(db, user, "DEPARTMENT_CONTACT_CREATED", "PUBLIC_CONTACT", contact.id)
+    db.commit(); db.refresh(contact)
+    return serialize_contact(contact)
+
+@app.patch("/api/admin/contacts/{contact_id}")
+def update_public_contact(contact_id: int, payload: PublicContactIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    contact = db.get(models.PublicContact, contact_id)
+    if not contact or contact.event_id is not None: raise HTTPException(404, "Department contact not found")
+    for field, value in payload.model_dump().items(): setattr(contact, field, value)
+    log_action(db, user, "DEPARTMENT_CONTACT_UPDATED", "PUBLIC_CONTACT", contact.id)
+    db.commit(); db.refresh(contact)
+    return serialize_contact(contact)
+
+@app.delete("/api/admin/contacts/{contact_id}", status_code=204)
+def delete_public_contact(contact_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_department_publisher(user)
+    contact = db.get(models.PublicContact, contact_id)
+    if not contact or contact.event_id is not None: raise HTTPException(404, "Department contact not found")
+    log_action(db, user, "DEPARTMENT_CONTACT_DELETED", "PUBLIC_CONTACT", contact.id)
+    db.delete(contact); db.commit()
+
+@app.get("/api/admin/events/{event_id}/contacts")
+def admin_event_contacts(event_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_event_permission(user, event_id, "view", db)
+    contacts = db.scalars(select(models.PublicContact).where(models.PublicContact.event_id == event_id).order_by(models.PublicContact.sort_order, models.PublicContact.name)).all()
+    return [serialize_contact(contact) for contact in contacts]
+
+@app.post("/api/admin/events/{event_id}/contacts")
+def create_event_contact(event_id: int, payload: PublicContactIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    require_event_permission(user, event_id, "manage_event_team", db)
+    if not db.get(models.Event, event_id): raise HTTPException(404, "Event not found")
+    contact = models.PublicContact(event_id=event_id, created_by=user.id, **payload.model_dump())
+    db.add(contact); db.flush(); log_action(db, user, "EVENT_CONTACT_CREATED", "PUBLIC_CONTACT", contact.id, event_id)
+    db.commit(); db.refresh(contact)
+    return serialize_contact(contact)
+
+@app.patch("/api/admin/event-contacts/{contact_id}")
+def update_event_contact(contact_id: int, payload: PublicContactIn, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    contact = db.get(models.PublicContact, contact_id)
+    if not contact or contact.event_id is None: raise HTTPException(404, "Event contact not found")
+    require_event_permission(user, contact.event_id, "manage_event_team", db)
+    for field, value in payload.model_dump().items(): setattr(contact, field, value)
+    log_action(db, user, "EVENT_CONTACT_UPDATED", "PUBLIC_CONTACT", contact.id, contact.event_id)
+    db.commit(); db.refresh(contact)
+    return serialize_contact(contact)
+
+@app.delete("/api/admin/event-contacts/{contact_id}", status_code=204)
+def delete_event_contact(contact_id: int, user: models.User = Depends(current_user), db: Session = Depends(get_db)):
+    contact = db.get(models.PublicContact, contact_id)
+    if not contact or contact.event_id is None: raise HTTPException(404, "Event contact not found")
+    require_event_permission(user, contact.event_id, "manage_event_team", db)
+    log_action(db, user, "EVENT_CONTACT_DELETED", "PUBLIC_CONTACT", contact.id, contact.event_id)
+    db.delete(contact); db.commit()
 
 @app.get("/api/admin/audit")
 def audit_logs(user: models.User = Depends(current_user), db: Session = Depends(get_db)):

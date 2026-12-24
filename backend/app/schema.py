@@ -67,9 +67,33 @@ def _migrate_v2(connection) -> None:
     connection.execute(text("UPDATE announcements SET updated_at = created_at"))
 
 
+def _migrate_v3(connection) -> None:
+    """Support stable, bounded ordering for large public and admin feeds."""
+    statements = (
+        "CREATE INDEX IF NOT EXISTS ix_match_event_schedule_cursor ON matches (event_id, scheduled_at, id DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_match_public_schedule_cursor ON matches (scheduled_at, id DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_announcement_public_cursor ON announcements (published, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_announcement_event_cursor ON announcements (event_id, created_at DESC, id DESC)",
+    )
+    for statement in statements:
+        connection.execute(text(statement))
+
+
+def _migrate_v4(connection) -> None:
+    """Index department notices and scoped public contact directories."""
+    statements = (
+        "CREATE INDEX IF NOT EXISTS ix_general_announcement_public_cursor ON general_announcements (published, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS ix_public_contact_scope_order ON public_contacts (event_id, is_active, sort_order, id)",
+    )
+    for statement in statements:
+        connection.execute(text(statement))
+
+
 MIGRATIONS = (
     (1, "legacy compatibility and revocable sessions", _migrate_v1),
     (2, "announcement edit tracking", _migrate_v2),
+    (3, "stable indexes for paginated feeds", _migrate_v3),
+    (4, "department announcements and public contact directories", _migrate_v4),
 )
 
 

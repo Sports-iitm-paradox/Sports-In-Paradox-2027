@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, Integer, Float, UniqueConstraint, Index
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, Integer, Float, UniqueConstraint, Index, text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
@@ -55,7 +55,7 @@ class EventAssignment(Base):
 
 class Match(Base):
     __tablename__ = "matches"
-    __table_args__ = (Index("ix_match_event_start", "event_id", "scheduled_at"), Index("ix_match_event_state_schedule", "event_id", "result_state", "scheduled_at"), Index("ix_match_event_status_schedule", "event_id", "status", "scheduled_at"))
+    __table_args__ = (Index("ix_match_event_start", "event_id", "scheduled_at"), Index("ix_match_event_state_schedule", "event_id", "result_state", "scheduled_at"), Index("ix_match_event_status_schedule", "event_id", "status", "scheduled_at"), Index("ix_match_event_schedule_cursor", "event_id", "scheduled_at", sql_text("id DESC")), Index("ix_match_public_schedule_cursor", "scheduled_at", sql_text("id DESC")))
     id: Mapped[int] = mapped_column(primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(180))
@@ -82,7 +82,7 @@ class Match(Base):
 
 class Announcement(Base):
     __tablename__ = "announcements"
-    __table_args__ = (Index("ix_announcement_public_feed", "published", "created_at"), Index("ix_announcement_event_published", "event_id", "published"))
+    __table_args__ = (Index("ix_announcement_public_feed", "published", "created_at"), Index("ix_announcement_event_published", "event_id", "published"), Index("ix_announcement_public_cursor", "published", sql_text("created_at DESC"), sql_text("id DESC")), Index("ix_announcement_event_cursor", "event_id", sql_text("created_at DESC"), sql_text("id DESC")))
     id: Mapped[int] = mapped_column(primary_key=True)
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(180))
@@ -93,6 +93,33 @@ class Announcement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=True)
     event: Mapped[Event] = relationship(back_populates="announcements")
+
+class GeneralAnnouncement(Base):
+    __tablename__ = "general_announcements"
+    __table_args__ = (Index("ix_general_announcement_public_cursor", "published", sql_text("created_at DESC"), sql_text("id DESC")),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(180))
+    body: Mapped[str] = mapped_column(Text)
+    priority: Mapped[str] = mapped_column(String(20), default="NORMAL")
+    published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=True)
+
+class PublicContact(Base):
+    __tablename__ = "public_contacts"
+    __table_args__ = (Index("ix_public_contact_scope_order", "event_id", "is_active", "sort_order", "id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(String(120), default="")
+    email: Mapped[str] = mapped_column(String(180), default="")
+    phone: Mapped[str] = mapped_column(String(60), default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=True)
 
 class CustomSection(Base):
     __tablename__ = "custom_sections"
